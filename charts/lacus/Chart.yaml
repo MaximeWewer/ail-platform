@@ -3,7 +3,7 @@ name: lacus
 description: Lacus, the capture service of the AIL project, with Chromium, Firefox and Tor. Distroless, non-root, Tor as its only way out.
 type: application
 # Stamped by release-charts.yml, do not bump it by hand.
-version: 2026.12.1
+version: 2026.12.3
 # Release of the images of this repository.
 appVersion: "2026.12.2"
 kubeVersion: ">=1.28.0-0"
