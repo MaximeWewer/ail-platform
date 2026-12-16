@@ -3,7 +3,7 @@ name: ail
 description: AIL framework, with Kvrocks, Valkey and Meilisearch. Distroless, non-root, no access to Internet by default.
 type: application
 # Stamped by release-charts.yml, do not bump it by hand.
-version: 0.1.0
+version: 2026.12.1
 # Release of the images of this repository.
 appVersion: "2026.12.1"
 kubeVersion: ">=1.28.0-0"
