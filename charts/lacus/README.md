@@ -1,6 +1,6 @@
 # lacus
 
-Lacus, the capture service of the AIL project, with Chromium and Tor. Distroless, non-root, Tor as its only way out.
+Lacus, the capture service of the AIL project, with Chromium, Firefox and Tor. Distroless, non-root, Tor as its only way out.
 
 ```bash
 helm install lacus oci://ghcr.io/maximewewer/charts/lacus -n lacus --create-namespace \
@@ -13,7 +13,7 @@ Then give `http://lacus.lacus.svc.cluster.local:7100` to the `ail` chart.
 
 | Workload | Content |
 | --- | --- |
-| `lacus` | One pod: API, capture manager with Chromium, and Valkey behind a unix socket |
+| `lacus` | One pod: API, capture manager with Chromium and Firefox, and Valkey behind a unix socket |
 | `lacus-tor` | Tor client |
 
 Captures stay in memory until they expire. Nothing but the state of Tor is written to a volume.
@@ -26,7 +26,7 @@ Lacus opens hostile pages, so the chart assumes that its browser will be comprom
 - Only the namespace of AIL reaches the API, which has no authentication.
 - Tor cannot reach the ranges of `networkPolicy.blockedRanges`. **Add your own public prefixes to it.**
 - `networkPolicy.flavor: cilium` also limits the DNS queries to the name of the proxy. Otherwise, a compromised browser can send data out through DNS names.
-- **Chromium runs without its own sandbox**: Playwright disables it. Set `runtimeClassName` to a sandboxed runtime such as gVisor, and use a dedicated node.
+- **The browsers run without their own sandbox**: Playwright disables it. Set `runtimeClassName` to a sandboxed runtime such as gVisor, and use a dedicated node.
 
 ## gVisor
 

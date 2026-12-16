@@ -205,6 +205,13 @@ def test_images():
     print('images: ok, text and QR code')
 
 
+def test_html_parser():
+    from bs4 import BeautifulSoup
+    # AIL asks for this parser to compare the structure of the pages.
+    assert BeautifulSoup('<p>text', 'lxml').p.text == 'text'
+    print('HTML parser: ok')
+
+
 def test_lacus():
     from lib import crawlers
 
@@ -215,13 +222,13 @@ def test_lacus():
     print('lacus: ok,', crawlers.get_lacus_url())
 
 
-def capture(url, expected):
+def capture(url, expected, user_agent):
     from lib import crawlers
     lacus = crawlers.get_lacus()
 
     # Tor needs time to start, and an onion service may be slow.
     def captured():
-        uuid = lacus.enqueue(url=url)
+        uuid = lacus.enqueue(url=url, user_agent=user_agent)
         while int(lacus.get_capture_status(uuid)) != 1:
             time.sleep(2)
         result = lacus.get_capture(uuid)
@@ -250,8 +257,11 @@ test_leak()
 test_tracker_api()
 test_jwt()
 test_images()
+test_html_parser()
 test_lacus()
 if '--tor' in sys.argv:
-    capture(TOR_CHECK, '"IsTor":true')
-    capture(ONION, 'Tor Project')
+    from lib.crawlers import get_default_user_agent
+    # Lacus picks the browser from the user agent: Firefox for the one of AIL, then one that is not in the image.
+    capture(TOR_CHECK, '"IsTor":true', get_default_user_agent())
+    capture(ONION, 'Tor Project', 'unknown')
 print('smoke test passed')

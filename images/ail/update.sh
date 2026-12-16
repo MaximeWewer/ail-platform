@@ -35,6 +35,7 @@ exclude=$(grep -vE '^(#|$)' requirements/requirements.exclude | paste -sd'|')
     echo py-tlsh
     # Imported by AIL, but missing from its requirements.
     echo shapely
+    echo lxml
     # Used by our patches.
     echo "rapidocr[rtl]"
     echo opencv-python-headless

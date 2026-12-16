@@ -2,7 +2,7 @@
 
 # Lacus as two hardened, non-root, distroless images:
 #   --target web      the API, without any browser
-#   --target capture  the capture manager, with Chromium
+#   --target capture  the capture manager, with Chromium and Firefox
 #
 # Build:
 #   docker build -f images/lacus/Dockerfile --target web -t lacus-web images
@@ -55,6 +55,9 @@ RUN /opt/poetry/bin/poetry export --only main -o requirements.txt && \
     pip install --require-hashes --only-binary :all: \
         --target /opt/site-packages -r requirements.txt
 
+COPY lacus/build/browser_fallback.py /build/
+RUN python /build/browser_fallback.py /opt/site-packages
+
 COPY --from=source /src/bin/ ./bin/
 COPY --from=source /src/lacus/ ./lacus/
 RUN pip install --no-deps --target /opt/lacus-dist . && \
@@ -78,7 +81,7 @@ RUN python /build/config.py config/docker.generic.json.sample config/generic.jso
     ln -s cache/secret_key secret_key
 
 
-# Chromium and the only system libraries it needs
+# Chromium, Firefox and the only system libraries they need
 FROM python-deps AS browser
 
 ENV PYTHONPATH=/opt/site-packages \
@@ -88,7 +91,7 @@ ENV PYTHONPATH=/opt/site-packages \
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         libatomic1 tini fontconfig fonts-noto-core && \
-    python -m playwright install --with-deps --no-shell chromium
+    python -m playwright install --with-deps --no-shell chromium firefox
 
 COPY --from=runtime-base / /runtime-base
 COPY common/*.sh /usr/local/bin/
@@ -164,7 +167,7 @@ ARG LACUS_COMMIT
 ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="lacus-capture" \
-      org.opencontainers.image.description="Lacus capture manager with Chromium, hardened distroless image" \
+      org.opencontainers.image.description="Lacus capture manager with Chromium and Firefox, hardened distroless image" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.source="https://github.com/MaximeWewer/ail-platform" \
       org.opencontainers.image.licenses="BSD-3-Clause" \

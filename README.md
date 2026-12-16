@@ -15,7 +15,7 @@ This is not an official project of AIL.
 | --- | --- |
 | `ghcr.io/maximewewer/ail-framework` | AIL: web server and modules |
 | `ghcr.io/maximewewer/lacus-web` | Lacus: API |
-| `ghcr.io/maximewewer/lacus-capture` | Lacus: capture manager, with Chromium |
+| `ghcr.io/maximewewer/lacus-capture` | Lacus: capture manager, with Chromium and Firefox |
 | `ghcr.io/maximewewer/tor` | Tor client |
 
 They are released together, under the same version. amd64 only.
