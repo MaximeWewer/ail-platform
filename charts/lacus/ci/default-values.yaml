@@ -1,0 +1,9 @@
+# Small enough for kind.
+capture:
+  concurrent: 2
+  resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 5Gi}}
+web:
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
+valkey:
+  maxmemory: 512mb
+  resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 1Gi}}

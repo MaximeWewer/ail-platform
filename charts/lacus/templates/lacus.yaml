@@ -1,0 +1,115 @@
+{{- $name := include "lacus.fullname" . }}
+{{- $labels := dict "root" . "component" "lacus" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "lacus.labels" $labels | nindent 4 }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "lacus.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.web.service.port }}, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "lacus.labels" $labels | nindent 4 }}
+spec:
+  # The queue and the results live in the pod: never scale it.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "lacus.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lacus.labels" $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.runtimeClassName }}
+        # gVisor only shares a unix socket between containers when asked to. The containerd of the node
+        # must let these annotations through: pod_annotations = ["dev.gvisor.spec.mount.*"]
+        dev.gvisor.spec.mount.cache.share: pod
+        dev.gvisor.spec.mount.cache.type: tmpfs
+        dev.gvisor.spec.mount.cache.options: rw,rprivate
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "lacus.podCommon" . | nindent 6 }}
+      {{- with .Values.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      # The proxy is a full name: no need to try the search domains.
+      dnsConfig:
+        options: [{name: ndots, value: "1"}]
+      terminationGracePeriodSeconds: 60
+      containers:
+        # Only reachable through the unix socket of the shared volume.
+        - name: valkey
+          image: {{ include "lacus.image" (dict "root" . "image" .Values.valkey.image) }}
+          command: ["valkey-server", "--port", "0", "--unixsocket", "/cache/cache.sock", "--unixsocketperm", "700",
+                    "--save", "", "--maxmemory", {{ .Values.valkey.maxmemory | quote }}, "--maxmemory-policy", "volatile-ttl"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          readinessProbe:
+            exec: {command: ["valkey-cli", "-s", "/cache/cache.sock", "ping"]}
+          resources:
+            {{- toYaml .Values.valkey.resources | nindent 12 }}
+          volumeMounts:
+            - {name: cache, mountPath: /cache}
+        - name: web
+          image: {{ include "lacus.image" (dict "root" . "image" .Values.image.web) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 7100}
+          startupProbe:
+            httpGet: {path: /redis_up, port: http}
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: {path: /redis_up, port: http}
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /redis_up, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - {name: cache, mountPath: /app/lacus/cache}
+            - {name: config, mountPath: /app/lacus/config/generic.json, subPath: generic.json, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: capture
+          image: {{ include "lacus.image" (dict "root" . "image" .Values.image.capture) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.capture.resources | nindent 12 }}
+          volumeMounts:
+            - {name: cache, mountPath: /app/lacus/cache}
+            - {name: config, mountPath: /app/lacus/config/generic.json, subPath: generic.json, readOnly: true}
+            - {name: capture-tmp, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: cache
+          emptyDir: {medium: Memory, sizeLimit: 100Mi}
+        - name: config
+          configMap: {name: {{ $name }}}
+        - name: tmp
+          emptyDir: {}
+        - name: capture-tmp
+          emptyDir: {}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: {{ .Values.capture.shmSize }}}

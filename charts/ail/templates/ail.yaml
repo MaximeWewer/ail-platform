@@ -1,0 +1,134 @@
+{{- $name := include "ail.fullname" . }}
+{{- $labels := dict "root" . "component" "ail" }}
+{{- $roles := list }}
+{{- $image := include "ail.image" (dict "root" . "image" .Values.image) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "ail.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: {{ .Values.web.service.port }}, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  # AIL runs each module once: never scale it.
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ail.labels" $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson .Values.config | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "ail.podCommon" . | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "ail.genConfig" . | nindent 8 }}
+        - name: init
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["init"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            {{- with .Values.lacus.url }}
+            - name: AIL_LACUS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 2Gi}
+          volumeMounts: &mounts
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      containers:
+        - name: web
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/bin/tini", "--", "/usr/bin/python3", "Flask_server.py"]
+          workingDir: /opt/ail/var/www
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- if or .Values.jwt.jwksUrl .Values.extraEnv }}
+          env:
+            {{- with .Values.jwt }}
+            {{- if .jwksUrl }}
+            - name: AIL_JWT_JWKS_URL
+              value: {{ .jwksUrl | quote }}
+            - name: AIL_JWT_ISSUER
+              value: {{ required "jwt.issuer is empty" .issuer | quote }}
+            - name: AIL_JWT_AUDIENCE
+              value: {{ required "jwt.audience is empty" .audience | quote }}
+            - name: AIL_JWT_HEADER
+              value: {{ .header | quote }}
+            - name: AIL_JWT_ROLES
+              value: {{ range $name, $role := required "jwt.roles is empty" .roles }}{{ $roles = append $roles (printf "%s=%s" $name $role) }}{{ end }}{{ join "," $roles | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          ports:
+            - {name: http, containerPort: 7000}
+          startupProbe:
+            httpGet: {path: /login, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /login, port: http}
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /login, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts: *mounts
+        {{- range $worker, $spec := .Values.workers }}
+        - name: {{ $worker }}
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: {{ concat (list "run") (required (printf "workers.%s.run is empty" $worker) $spec.run) | toJson }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          {{- with $.Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml $spec.resources | nindent 12 }}
+          volumeMounts: *mounts
+        {{- end }}
+      volumes:
+        {{- include "ail.configVolumes" . | nindent 8 }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+  {{- include "ail.claim" (dict "root" . "persistence" .Values.persistence) | nindent 2 }}

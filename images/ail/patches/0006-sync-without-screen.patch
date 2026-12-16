@@ -1,0 +1,135 @@
+diff --git a/bin/core/Sync_manager.py b/bin/core/Sync_manager.py
+index 87ea4f5e..3c211bd3 100755
+--- a/bin/core/Sync_manager.py
++++ b/bin/core/Sync_manager.py
+@@ -18,6 +18,7 @@ if __name__ == '__main__':
+     Client_Manager = ail_2_ail.AIL2AILClientManager()
+ 
+     while True:
++        Client_Manager.restart_stopped_clients()
+         command = Client_Manager.get_manager_command()
+         if command:
+             Client_Manager.execute_manager_command(command)
+diff --git a/bin/core/ail_2_ail.py b/bin/core/ail_2_ail.py
+index 30f6f92e..542cfc5d 100755
+--- a/bin/core/ail_2_ail.py
++++ b/bin/core/ail_2_ail.py
+@@ -9,6 +9,7 @@ import sys
+ import time
+ import uuid
+ 
++import atexit
+ import subprocess
+ 
+ from markupsafe import escape
+@@ -20,7 +21,6 @@ sys.path.append(os.environ['AIL_BIN'])
+ from lib import ConfigLoader
+ from lib.objects.Items import Item
+ # from lib import Tag
+-from core import screen
+ 
+ config_loader = ConfigLoader.ConfigLoader()
+ r_cache = config_loader.get_redis_conn("Redis_Cache")
+@@ -279,13 +279,14 @@ def refresh_ail_instance_connection(ail_uuid):
+ class AIL2AILClientManager(object):
+     """AIL2AILClientManager."""
+ 
+-    SCREEN_NAME = 'AIL_2_AIL'
+     SCRIPT_NAME = 'ail_2_ail_client.py'
+     SCRIPT_DIR = os.path.join(os.environ['AIL_BIN'], 'core')
++    RESTART_DELAY = 60
+ 
+     def __init__(self):
+         # dict client_id: AIL2AILCLIENT or websocket
+         self.clients = {}
++        atexit.register(self.stop_all_processes)
+         # launch all sync clients
+         self.relaunch_all_sync_clients()
+ 
+@@ -313,34 +314,53 @@ class AIL2AILClientManager(object):
+         return ail_instances_to_launch
+ 
+     def relaunch_all_sync_clients(self):
++        self.stop_all_processes()
+         delete_all_sync_clients_cache()
+         self.clients = {}
+         for ail_uuid in self.get_all_sync_clients_to_launch():
+              self.launch_sync_client(ail_uuid)
+ 
+     def launch_sync_client(self, ail_uuid):
+-        dir_project = os.environ['AIL_HOME']
+         sync_mode = 'push'
+         client_id = self.get_new_sync_client_id()
+-        script_options = f'-u {ail_uuid} -m push -i {client_id}'
+-        screen.create_screen(AIL2AILClientManager.SCREEN_NAME)
+-        screen.launch_uniq_windows_script(AIL2AILClientManager.SCREEN_NAME,
+-                                            client_id, dir_project,
+-                                            AIL2AILClientManager.SCRIPT_DIR,
+-                                            AIL2AILClientManager.SCRIPT_NAME,
+-                                            script_options=script_options, kill_previous_windows=True)
++        process = subprocess.Popen([sys.executable, AIL2AILClientManager.SCRIPT_NAME,
++                                    '-u', ail_uuid, '-m', sync_mode, '-i', client_id],
++                                   cwd=AIL2AILClientManager.SCRIPT_DIR)
+         # save sync client status
+         create_sync_client_cache(ail_uuid, sync_mode, client_id=client_id)
+ 
+-        self.clients[client_id] = {'ail_uuid': ail_uuid}
++        self.clients[client_id] = {'ail_uuid': ail_uuid, 'process': process, 'stopped_at': None}
+ 
+-    # # TODO: FORCE KILL ????????????
+-    # # TODO: check if exists
+-    def kill_sync_client(self, client_id):
+-        if not screen.kill_screen_window('AIL_2_AIL',client_id):
+-            # # TODO: log kill error
+-            pass
++    def stop_process(self, client_id):
++        process = self.clients[client_id]['process']
++        process.terminate()
++        try:
++            process.wait(10)
++        except subprocess.TimeoutExpired:
++            process.kill()
++            process.wait()
++
++    def stop_all_processes(self):
++        for client_id in self.clients:
++            self.stop_process(client_id)
++
++    # A client exits when it loses its connection
++    def restart_stopped_clients(self):
++        for client_id, client in list(self.clients.items()):
++            if client['process'].poll() is None:
++                continue
++            if client['stopped_at'] is None:
++                client['stopped_at'] = time.time()
++            elif time.time() - client['stopped_at'] > AIL2AILClientManager.RESTART_DELAY:
++                ail_uuid = client['ail_uuid']
++                self.kill_sync_client(client_id)
++                if ail_uuid in self.get_all_sync_clients_to_launch():
++                    self.launch_sync_client(ail_uuid)
+ 
++    def kill_sync_client(self, client_id):
++        if client_id not in self.clients:
++            return
++        self.stop_process(client_id)
+         delete_sync_client_cache(client_id)
+         self.clients.pop(client_id)
+ 
+@@ -370,6 +390,8 @@ class AIL2AILClientManager(object):
+             if command == 'kill':
+                 self.kill_sync_client(client_id)
+             elif command == 'relaunch':
++                if client_id not in self.clients:
++                    return None
+                 ail_uuid = self.get_sync_client_ail_uuid(client_id)
+                 self.kill_sync_client(client_id)
+                 self.launch_sync_client(ail_uuid)
+@@ -637,7 +659,7 @@ def clear_save_ail_server_error(ail_uuid):
+ 
+ def _get_remote_ail_server_response(ail_uuid, api_request):
+     websocket_client = os.path.join(os.environ['AIL_BIN'], 'core', 'ail_2_ail_client.py')
+-    l_command = ['python', websocket_client, '-u', ail_uuid, '-m', 'api', '-a', api_request]
++    l_command = [sys.executable, websocket_client, '-u', ail_uuid, '-m', 'api', '-a', api_request]
+     process = subprocess.Popen(l_command, stdout=subprocess.PIPE)
+     while process.poll() is None:
+         time.sleep(1)

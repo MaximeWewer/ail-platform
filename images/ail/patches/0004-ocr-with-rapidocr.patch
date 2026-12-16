@@ -1,0 +1,61 @@
+diff --git a/bin/lib/objects/Ocrs.py b/bin/lib/objects/Ocrs.py
+index 232f0e2b..d29ac393 100755
+--- a/bin/lib/objects/Ocrs.py
++++ b/bin/lib/objects/Ocrs.py
+@@ -286,17 +286,45 @@ def create(obj_id, detections, tags=[]):
+         if obj_id:
+             return obj
+ 
+-# TODO preload languages
+-def extract_text(image_path, languages, threshold=0.2):
+-    import easyocr
+-    reader = easyocr.Reader(languages, verbose=False)
+-    texts = reader.readtext(image_path)
+-    # print(texts)
+-    extracted = []
+-    for bbox, text, score in texts:
+-        if score > threshold:
+-            extracted.append((bbox, text))
+-    return extracted
++# Recognition model by language. The others use the default one: latin, chinese and japanese.
++# Each model also reads the latin alphabet.
++OCR_MODELS = {
++    'eslav': {'be', 'ru', 'uk'},
++    'cyrillic': {'bg', 'mn'},
++    'arabic': {'ar', 'fa', 'ug', 'ur'},
++    'korean': {'ko'},
++    'devanagari': {'bh', 'hi', 'mr', 'ne'},
++    'th': {'th'},
++}
++OCR_READERS = {}
++
++def get_ocr_model(languages):
++    for model, model_languages in OCR_MODELS.items():
++        if model_languages & set(languages):
++            return model
++    return 'default'
++
++def get_ocr_reader(model):
++    if model not in OCR_READERS:
++        from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
++        params = {'Global.log_level': 'error',
++                  'EngineConfig.onnxruntime.intra_op_num_threads': int(os.environ.get('AIL_OCR_THREADS', 2))}
++        if model != 'default':
++            params.update({'Rec.lang_type': LangRec(model), 'Rec.ocr_version': OCRVersion.PPOCRV5,
++                           'Rec.model_type': ModelType.MOBILE})
++        OCR_READERS[model] = RapidOCR(params=params)
++    return OCR_READERS[model]
++
++def extract_text(image_path, languages, threshold=0.5):
++    from rapidocr.utils.load_image import LoadImageError
++    reader = get_ocr_reader(get_ocr_model(languages))
++    try:
++        res = reader(image_path)
++    except LoadImageError as e:
++        raise ValueError(f'Invalid image: {e}') from e
++    if not res.txts:
++        return []
++    return [(bbox, text) for bbox, text, score in zip(res.boxes, res.txts, res.scores) if score > threshold]
+ 
+ 
+ def get_ocr_languages():

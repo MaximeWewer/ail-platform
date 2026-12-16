@@ -1,0 +1,305 @@
+name: release images
+
+# Manually triggered. The four images share one CalVer version, YYYY.M.X: they
+# are built, pushed by digest, tested together, then tagged <version> and
+# latest, attested, and published in a GitHub Release that creates the
+# v<version> tag. Nothing is tagged when the test fails.
+#
+# Provenance and SBOM are GitHub artifact attestations (Sigstore-signed, stored
+# by GitHub, checked with "gh attestation verify") rather than extra manifests.
+on:
+  workflow_dispatch:
+    inputs:
+      force_version:
+        description: "Override version (format YYYY.M.X, no leading v). Empty = auto-increment."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io/maximewewer
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ail: ${{ steps.version.outputs.ail }}
+      lacus: ${{ steps.version.outputs.lacus }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # need tags + history
+          persist-credentials: false
+
+      - name: Compute version
+        id: version
+        env:
+          FORCE: ${{ inputs.force_version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$FORCE" ]; then
+            echo "$FORCE" | grep -qE '^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$' \
+              || { echo "::error::force_version must be YYYY.M.X"; exit 1; }
+            V="$FORCE"
+          else
+            PREFIX="v$(date -u +%Y).$(date -u +%-m)." # no leading zero
+            LAST=$(git tag -l "${PREFIX}*" | sed "s|^${PREFIX}||" | sort -n | tail -1)
+            V="${PREFIX#v}$((${LAST:-0} + 1))"
+          fi
+          git rev-parse -q --verify "refs/tags/v$V" >/dev/null \
+            && { echo "::error::tag v$V already exists"; exit 1; }
+          pinned() { # <file> <prefix>
+            local version commit
+            version=$(sed -n "s/^ARG $2_VERSION=//p" "$1")
+            commit=$(sed -n "s/^ARG $2_COMMIT=//p" "$1")
+            echo "$version (commit ${commit::8})"
+          }
+          {
+            echo "version=$V"
+            echo "ail=$(pinned images/ail/Dockerfile AIL)"
+            echo "lacus=$(pinned images/lacus/Dockerfile LACUS)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.name }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: ail-framework, dir: ail, target: "" }
+          - { name: lacus-web, dir: lacus, target: web }
+          - { name: lacus-capture, dir: lacus, target: capture }
+          - { name: tor, dir: tor, target: "" }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: images/${{ matrix.dir }}/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.name }},push-by-digest=true,name-canonical=true,push=true
+          # No in-registry attestations, see the publish job.
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "$DIGEST" > "${{ matrix.name }}.digest"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.name }}
+          path: "*.digest"
+          retention-days: 1
+
+  # test: the whole stack, with a fake leak and captures through Tor.
+  # test-sync: two AIL servers. test-kind: the charts, in Kubernetes.
+  test:
+    name: ${{ matrix.target }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      matrix:
+        target: [test, test-sync, test-kind]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install kind
+        if: matrix.target == 'test-kind'
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+
+      - name: Pull the images by digest
+        run: |
+          for f in digests/*.digest; do
+            name=$(basename "$f" .digest)
+            docker pull -q "$REGISTRY/$name@$(cat "$f")"
+            docker tag "$REGISTRY/$name@$(cat "$f")" "ail-platform/$name:test"
+          done
+
+      - name: Test
+        run: make ${{ matrix.target }}
+
+  publish:
+    name: publish ${{ matrix.name }}
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # tag the image, delete orphaned versions
+      id-token: write # Sigstore signing of the attestations
+      attestations: write
+    strategy:
+      matrix:
+        name: [ail-framework, lacus-web, lacus-capture, tor]
+    env:
+      IMAGE: ghcr.io/maximewewer/${{ matrix.name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: digest-${{ matrix.name }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the tested image
+        id: tag
+        env:
+          V: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIGEST=$(cat "${{ matrix.name }}.digest")
+          # A plain copy: the tags point to the digest that was tested.
+          docker buildx imagetools create --prefer-index=false \
+            -t "$IMAGE:$V" -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+          TAGGED=$(docker buildx imagetools inspect "$IMAGE:$V" --format '{{json .Manifest}}' | jq -r .digest)
+          [ "$TAGGED" = "$DIGEST" ] || { echo "::error::$TAGGED is not $DIGEST"; exit 1; }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0.24.3 # floating v0 tag lags behind upstream
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.tag.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.digest }}
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.tag.outputs.digest }}
+          sbom-path: sbom.spdx.json
+
+      # Digests pushed by failed or retried runs.
+      - name: Delete orphaned versions
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          package: ${{ matrix.name }}
+          delete-untagged: true
+          delete-orphaned-images: true
+          delete-ghost-images: true
+          delete-partial-images: true
+          validate: true
+
+  release:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag + release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          AIL: ${{ needs.prepare.outputs.ail }}
+          LACUS: ${{ needs.prepare.outputs.lacus }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The v$VERSION tag does not exist yet: the latest one is the previous release.
+          PREV=$(git tag -l 'v*' | sort -V | tail -1 || true)
+          if [ -n "$PREV" ]; then RANGE="${PREV}..HEAD"; else RANGE=""; fi
+          {
+            echo "AIL ${AIL}, Lacus ${LACUS}. linux/amd64."
+            echo
+            echo '```'
+            for f in digests/*.digest; do
+              n=$(basename "$f" .digest)
+              echo "${REGISTRY}/${n}:${VERSION}@$(cat "$f")"
+            done
+            echo '```'
+            echo
+            echo "Verify the provenance of an image:"
+            echo
+            echo '```'
+            echo "gh attestation verify oci://${REGISTRY}/ail-framework:${VERSION} --repo ${REPO}"
+            echo '```'
+            echo
+            echo "### Changes"
+            # shellcheck disable=SC2086
+            git log $RANGE --no-merges --pretty='- %s (%h)' || true
+            echo
+            if [ -n "$PREV" ]; then
+              echo "**Full diff:** https://github.com/${REPO}/compare/${PREV}...v${VERSION}"
+            fi
+          } > notes.md
+          cat notes.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.prepare.outputs.version }}
+          name: Release ${{ needs.prepare.outputs.version }}
+          body_path: notes.md
+          draft: false
+          prerelease: false

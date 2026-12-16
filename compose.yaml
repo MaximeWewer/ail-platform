@@ -1,0 +1,180 @@
+# AIL framework, Lacus and Tor.
+#   docker compose up -d
+#   docker compose exec web /usr/bin/python3 -c "print(open('/data/DEFAULT_PASSWORD').read())"
+name: ail
+
+# Pin a version or a digest in production.
+x-image: &image ${AIL_IMAGE:-ghcr.io/maximewewer/ail-framework:latest}
+x-lacus-web: &lacus-web ${LACUS_WEB_IMAGE:-ghcr.io/maximewewer/lacus-web:latest}
+x-lacus-capture: &lacus-capture ${LACUS_CAPTURE_IMAGE:-ghcr.io/maximewewer/lacus-capture:latest}
+x-tor: &tor ${TOR_IMAGE:-ghcr.io/maximewewer/tor:latest}
+x-valkey: &valkey valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  user: "65532:65532"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:mode=1777,noexec,nosuid,nodev"]
+
+x-ail: &ail
+  <<: *hardening
+  image: *image
+  volumes:
+    - config:/config:ro
+    - data:/data
+
+services:
+  # Writes core.cfg and kvrocks.conf with random passwords, only once. It also
+  # mounts the kvrocks volume, so that it is created with the right owner.
+  config:
+    <<: *hardening
+    image: *image
+    restart: "no"
+    network_mode: none
+    command: ["gen-config", "/config"]
+    environment:
+      AIL_DNS: 127.0.0.11 # Docker's resolver
+    volumes:
+      - config:/config
+      - kvrocks:/kvrocks-data
+
+  valkey:
+    <<: *hardening
+    image: *valkey
+    entrypoint: ["valkey-server"]
+    # No password: AIL cannot send one. Only the backend network reaches it.
+    command: ["--protected-mode", "no", "--save", "", "--appendonly", "no"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  kvrocks:
+    <<: *hardening
+    image: apache/kvrocks:2.17.0@sha256:a1e99b3653fb900d5a17b80a9487f74079edc6d5e9b70e3103c01cbfc0d5146a
+    entrypoint: ["kvrocks"]
+    command: ["-c", "/config/kvrocks.conf"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 6383 PING | grep -qE '(PONG|NOAUTH)'"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+    volumes:
+      - config:/config:ro
+      - kvrocks:/kvrocks-data
+    depends_on:
+      config: {condition: service_completed_successfully}
+
+  init:
+    <<: *ail
+    restart: "no"
+    command: ["init"]
+    environment:
+      AIL_LACUS_URL: http://lacus-web:7100
+    networks: [backend]
+    depends_on:
+      valkey: {condition: service_healthy}
+      kvrocks: {condition: service_healthy}
+
+  web:
+    <<: *ail
+    entrypoint: ["/usr/bin/tini", "--", "/usr/bin/python3", "Flask_server.py"]
+    command: []
+    working_dir: /opt/ail/var/www
+    # Plain HTTP: put a TLS reverse proxy in front of it.
+    ports: ["127.0.0.1:7000:7000"]
+    networks: [backend, frontend]
+    healthcheck:
+      test: ["CMD", "/usr/bin/python3", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:7000/login', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  workers:
+    <<: *ail
+    networks: [backend, egress, lacus]
+    stop_grace_period: 30s
+    depends_on:
+      init: {condition: service_completed_successfully}
+
+  # First to mount the volume, so that it is created with the right owner.
+  lacus-cache:
+    <<: *hardening
+    image: *lacus-web
+    restart: "no"
+    network_mode: none
+    entrypoint: ["/usr/bin/python3", "-c", "pass"]
+    volumes: ["lacus-cache:/app/lacus/cache"]
+
+  # Only reachable through the unix socket of the shared volume. The captures
+  # stay in memory until they expire.
+  lacus-valkey:
+    <<: *hardening
+    image: *valkey
+    network_mode: none
+    entrypoint: ["valkey-server"]
+    command: ["--port", "0", "--unixsocket", "/cache/cache.sock", "--unixsocketperm", "700", "--save", "",
+              "--maxmemory", "2gb", "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-s", "/cache/cache.sock", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    volumes: ["lacus-cache:/cache"]
+    depends_on:
+      lacus-cache: {condition: service_completed_successfully}
+
+  lacus-web:
+    <<: *hardening
+    image: *lacus-web
+    networks: [lacus]
+    volumes: ["lacus-cache:/app/lacus/cache"]
+    depends_on:
+      lacus-valkey: {condition: service_healthy}
+
+  # Opens hostile pages: Tor is its only way out.
+  lacus-capture:
+    <<: *hardening
+    image: *lacus-capture
+    networks: [crawl]
+    shm_size: 1gb
+    mem_limit: 6g
+    pids_limit: 2048
+    stop_grace_period: 1m
+    volumes: ["lacus-cache:/app/lacus/cache"]
+    depends_on:
+      lacus-valkey: {condition: service_healthy}
+
+  tor:
+    <<: *hardening
+    image: *tor
+    networks: [crawl, tor-egress]
+    mem_limit: 512m
+    volumes: ["tor:/data"]
+
+networks:
+  backend:
+    internal: true
+  lacus:
+    internal: true
+  crawl:
+    internal: true
+  tor-egress:
+  frontend:
+  egress:
+
+volumes:
+  config:
+  data:
+  kvrocks:
+  lacus-cache:
+  tor:

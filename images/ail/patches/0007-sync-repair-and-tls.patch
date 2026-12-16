@@ -1,0 +1,128 @@
+diff --git a/bin/core/ail_2_ail.py b/bin/core/ail_2_ail.py
+index 542cfc5d..6e6d89a2 100755
+--- a/bin/core/ail_2_ail.py
++++ b/bin/core/ail_2_ail.py
+@@ -128,7 +128,7 @@ def get_server_all_connected_clients():
+ 
+ def add_server_connected_client(ail_uuid, sync_mode):
+     r_cache.sadd('ail_2_ail:server:all_clients', ail_uuid)
+-    r_cache.hset(f'ail_2_ail:server:client:{ail_uuid}', sync_mode, True)
++    r_cache.hset(f'ail_2_ail:server:client:{ail_uuid}', sync_mode, str(True))
+ 
+ def remove_server_connected_client(ail_uuid, sync_mode=None, is_connected=False):
+     if sync_mode:
+@@ -508,7 +508,7 @@ def change_pull_push_state(ail_uuid, pull=None, push=None):
+             pull = False
+         if curr_pull != pull:
+             #print('pull hset')
+-            r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'pull', pull)
++            r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'pull', str(pull))
+             edited = True
+     if push is not None:
+         # sanityze push
+@@ -518,7 +518,7 @@ def change_pull_push_state(ail_uuid, pull=None, push=None):
+             push = False
+         if curr_push != push:
+             #print('push hset')
+-            r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'push', push)
++            r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'push', str(push))
+             edited = True
+     if edited:
+         set_last_updated_sync_config()
+@@ -649,7 +649,7 @@ def set_ail_server_version(ail_uuid, version):
+     r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'version', version)
+ 
+ def set_ail_server_ping(ail_uuid, pong):
+-    r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'ping', bool(pong))
++    r_serv_sync.hset(f'ail:instance:{ail_uuid}', 'ping', str(bool(pong)))
+ 
+ def save_ail_server_error(ail_uuid, error_message):
+     r_cache.hset(f'ail_2_ail:all_servers:metadata:{ail_uuid}', 'error', error_message)
+@@ -1256,7 +1256,7 @@ def create_ail_stream(Object):
+     ail_stream['meta']['compress'] = 'gzip'
+     ail_stream['meta']['encoding'] = 'base64'
+     ail_stream['meta']['ail:id'] = Object.get_id()
+-    ail_stream['meta']['tags'] = Object.get_tags()
++    ail_stream['meta']['tags'] = Object.get_tags(r_list=True)
+     # GLOBAL META
+     ail_stream['meta']['uuid_org'] = get_ail_uuid()
+ 
+diff --git a/bin/core/ail_2_ail_client.py b/bin/core/ail_2_ail_client.py
+index f14b7868..2312857c 100755
+--- a/bin/core/ail_2_ail_client.py
++++ b/bin/core/ail_2_ail_client.py
+@@ -14,6 +14,7 @@ import asyncio
+ import http
+ import ssl
+ import websockets
++from websockets.legacy.client import connect
+ 
+ sys.path.append(os.environ['AIL_BIN'])
+ ##################################
+@@ -117,7 +118,7 @@ async def ail_to_ail_client(ail_uuid, sync_mode, api, ail_key=None, client_id=No
+         client_id = ail_2_ail.create_sync_client_cache(ail_uuid, sync_mode)
+ 
+     try:
+-        async with websockets.connect(
++        async with connect(
+             uri,
+             ssl=ssl_context,
+             local_addr=local_addr,
+@@ -214,10 +215,10 @@ if __name__ == '__main__':
+             parser.print_help()
+             sys.exit(0)
+ 
+-    # SELF SIGNED CERTIFICATES
+-    ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+-    ssl_context.check_hostname = False
+-    ssl_context.verify_mode = ssl.CERT_NONE
+-    # SELF SIGNED CERTIFICATES
++    # AIL_SYNC_CA_FILE: certificates of the remote AILs, or of their CA
++    ssl_context = ssl.create_default_context(cafile=os.environ.get('AIL_SYNC_CA_FILE') or None)
++    if os.environ.get('AIL_SYNC_TLS_VERIFY', 'true').lower() == 'false':
++        ssl_context.check_hostname = False
++        ssl_context.verify_mode = ssl.CERT_NONE
+ 
+-    asyncio.get_event_loop().run_until_complete(ail_to_ail_client(ail_uuid, sync_mode, api, client_id=client_id))
++    asyncio.run(ail_to_ail_client(ail_uuid, sync_mode, api, client_id=client_id))
+diff --git a/bin/core/ail_2_ail_server.py b/bin/core/ail_2_ail_server.py
+index 3cc6e789..1294eafc 100755
+--- a/bin/core/ail_2_ail_server.py
++++ b/bin/core/ail_2_ail_server.py
+@@ -11,6 +11,7 @@ import asyncio
+ import http
+ import ssl
+ import websockets
++from websockets.legacy.server import WebSocketServerProtocol, serve
+ 
+ sys.path.append(os.environ['AIL_BIN'])
+ ##################################
+@@ -222,7 +223,7 @@ async def ail_to_ail_serv(websocket, path):
+ 
+ # # TODO: check AIL UUID (optional header)
+ 
+-class AIL_2_AIL_Protocol(websockets.WebSocketServerProtocol):
++class AIL_2_AIL_Protocol(WebSocketServerProtocol):
+     """AIL_2_AIL_Protocol websockets server."""
+ 
+     async def process_request(self, path, request_headers):
+@@ -315,15 +316,16 @@ if __name__ == '__main__':
+     ail_2_ail.clear_server_connected_clients()
+ 
+     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+-    cert_dir = os.environ['AIL_FLASK']
++    cert_dir = os.environ.get('AIL_SYNC_CERT_DIR') or os.environ['AIL_FLASK']
+     ssl_context.load_cert_chain(certfile=os.path.join(cert_dir, 'server.crt'), keyfile=os.path.join(cert_dir, 'server.key'))
+ 
+-    start_server = websockets.serve(ail_to_ail_serv, host, port, ssl=ssl_context, create_protocol=AIL_2_AIL_Protocol, max_size=None)
++    loop = asyncio.new_event_loop()
++    asyncio.set_event_loop(loop)
++    start_server = serve(ail_to_ail_serv, host, port, ssl=ssl_context, create_protocol=AIL_2_AIL_Protocol, max_size=None)
+ 
+     print(f'Server Launched:    wss://{host}:{port}')
+     logger.info(f'Server Launched:    wss://{host}:{port}')
+ 
+-    loop = asyncio.get_event_loop()
+     # server command
+     loop.create_task(server_controller())
+     # websockets server

@@ -1,0 +1,8 @@
+# Opens AIL to the tokens signed by tests/smoke.py, which also serves the public key.
+services:
+  web:
+    environment:
+      AIL_JWT_JWKS_URL: http://workers:8099/jwks.json
+      AIL_JWT_ISSUER: https://proxy.example.com
+      AIL_JWT_AUDIENCE: http://web:7000
+      AIL_JWT_ROLES: ail-admins=admin,analysts=user

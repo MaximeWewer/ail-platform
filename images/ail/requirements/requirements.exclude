@@ -1,0 +1,16 @@
+# Requirements left out of the Docker image.
+# Tests
+nose2
+coverage
+# Pull in PyTorch, see the patches
+easyocr
+qreader
+# Not imported by AIL
+scrapy
+scrapy-splash
+asciimatics
+matplotlib
+networkx
+psutil
+zmq
+pybgpranking

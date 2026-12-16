@@ -1,0 +1,11 @@
+SocksPort 0.0.0.0:9050 IsolateDestAddr
+SocksPolicy accept 127.0.0.0/8
+SocksPolicy accept 10.0.0.0/8
+SocksPolicy accept 172.16.0.0/12
+SocksPolicy accept 192.168.0.0/16
+SocksPolicy accept 100.64.0.0/10
+SocksPolicy reject *
+ClientOnly 1
+DataDirectory /data
+MaxMemInQueues 256 MB
+Log notice stdout

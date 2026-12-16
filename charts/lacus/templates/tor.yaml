@@ -1,0 +1,94 @@
+{{- if .Values.tor.enabled }}
+{{- $name := printf "%s-tor" (include "lacus.fullname" .) }}
+{{- $labels := dict "root" . "component" "tor" }}
+{{- if .Values.tor.extraConfig }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "lacus.labels" $labels | nindent 4 }}
+data:
+  extra: |
+    {{- .Values.tor.extraConfig | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "lacus.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    {{- include "lacus.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: socks, port: 9050, targetPort: socks}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "lacus.labels" $labels | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "lacus.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "lacus.labels" $labels | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Values.tor.extraConfig | sha256sum }}
+    spec:
+      {{- include "lacus.podCommon" . | nindent 6 }}
+      containers:
+        - name: tor
+          image: {{ include "lacus.image" (dict "root" . "image" .Values.tor.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Kubernetes opens the volume to the group, Tor refuses it: use a directory of its own.
+          args: ["--DataDirectory", "/data/tor"{{ if .Values.tor.extraConfig }}, "--defaults-torrc", "/etc/tor/extra/extra"{{ end }}]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: socks, containerPort: 9050}
+          readinessProbe:
+            tcpSocket: {port: socks}
+          livenessProbe:
+            tcpSocket: {port: socks}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.tor.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            {{- if .Values.tor.extraConfig }}
+            - {name: extra, mountPath: /etc/tor/extra, readOnly: true}
+            {{- end }}
+      {{- if or .Values.tor.extraConfig (not .Values.tor.persistence.enabled) }}
+      volumes:
+        {{- if .Values.tor.extraConfig }}
+        - name: extra
+          configMap: {name: {{ $name }}}
+        {{- end }}
+        {{- if not .Values.tor.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+      {{- end }}
+  {{- if .Values.tor.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.tor.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.tor.persistence.size }}
+  {{- end }}
+{{- end }}

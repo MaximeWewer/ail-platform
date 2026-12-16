@@ -1,0 +1,6 @@
+# The test serves its own public key from the pod, see tests/smoke.py.
+jwt:
+  jwksUrl: http://127.0.0.1:8099/jwks.json
+  issuer: https://proxy.example.com
+  audience: http://web:7000
+  roles: {ail-admins: admin, analysts: user}

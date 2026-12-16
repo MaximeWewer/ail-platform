@@ -1,0 +1,18 @@
+# Small enough for kind.
+persistence: {size: 1Gi}
+kvrocks:
+  persistence: {size: 1Gi}
+  resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 4Gi}}
+meilisearch:
+  persistence: {size: 1Gi}
+  maxIndexingMemory: 512Mb
+  resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 1Gi}}
+valkey:
+  resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 512Mi}}
+workers:
+  ingest: {run: [importers, crawler], resources: {requests: {cpu: 100m, memory: 256Mi}}}
+  modules: {run: [modules], resources: {requests: {cpu: 100m, memory: 1Gi}}}
+  images: {run: [images], resources: {requests: {cpu: 100m, memory: 256Mi}}}
+  trackers: {run: [trackers], resources: {requests: {cpu: 100m, memory: 256Mi}}}
+lacus:
+  url: http://lacus.lacus.svc.cluster.local:7100

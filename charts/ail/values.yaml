@@ -1,0 +1,176 @@
+# -- Override the chart name in the labels
+nameOverride: ""
+# -- Override the full name of the resources
+fullnameOverride: ""
+# -- Labels added to every resource
+commonLabels: {}
+
+global:
+  # -- Default storage class of every volume. Empty = the one of the cluster
+  storageClass: ""
+
+image:
+  repository: ghcr.io/maximewewer/ail-framework
+  # -- Defaults to the appVersion of the chart
+  tag: ""
+  # -- Wins over the tag
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+secret:
+  # -- Secret with the keys `ail-secret` (32 characters or more) and `meilisearch-key` (16 or more).
+  # Required with Argo CD or `helm template`, which would draw new values at each rendering
+  existingSecret: ""
+
+# -- Overrides of `core.cfg`, by section
+# @default -- `{}`
+config: {}
+#  ZMQ_Global:
+#    address: tcp://127.0.0.1:5556
+
+# -- Resolver of the domains found by AIL. Empty = the DNS of the cluster
+dns: ""
+
+lacus:
+  # -- URL of Lacus, such as http://lacus.lacus.svc.cluster.local:7100. Empty = keep the one set in the interface
+  url: ""
+  # -- Namespace of Lacus, opened in the network policy
+  namespace: lacus
+
+# Single sign-on with the JWT of an authenticating reverse proxy, such as Teleport. On when `jwksUrl` is set.
+# Its address must be opened with `networkPolicy.extraEgress`
+jwt:
+  # -- Public keys of the proxy, such as https://teleport.example.com/.well-known/jwks.json
+  jwksUrl: ""
+  # -- Expected `iss` claim
+  issuer: ""
+  # -- Expected `aud` claim. With Teleport, the URI of the application
+  audience: ""
+  # -- AIL role (`admin`, `org_admin`, `user`, `user_no_api`, `read_only`) of each role of the proxy
+  roles: {}
+  # -- Header that holds the token
+  header: Teleport-Jwt-Assertion
+
+web:
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  service:
+    type: ClusterIP
+    port: 7000
+
+# -- Containers running the modules. `run` takes groups (`importers`, `crawler`, `modules`, `images`,
+# `trackers`, `sync`) or scripts. They share the pod of the web server, because they share its volume
+# @default -- see `values.yaml`
+workers:
+  ingest:
+    run: [importers, crawler]
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+  modules:
+    run: [modules]
+    resources:
+      requests: {cpu: "2", memory: 6Gi}
+      limits: {memory: 16Gi}
+  images:
+    run: [images]
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+  trackers:
+    run: [trackers]
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 4Gi}
+
+# -- Environment variables added to the AIL containers
+extraEnv: []
+# -- Volumes added to the AIL pod
+extraVolumes: []
+# -- Volume mounts added to the AIL containers
+extraVolumeMounts: []
+
+persistence:
+  # -- Items, captures and files
+  size: 800Gi
+  storageClass: ""
+
+kvrocks:
+  image:
+    repository: apache/kvrocks
+    tag: 2.17.0
+    digest: sha256:a1e99b3653fb900d5a17b80a9487f74079edc6d5e9b70e3103c01cbfc0d5146a
+  persistence:
+    size: 200Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 500m, memory: 5Gi}
+    limits: {memory: 12Gi}
+
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: 8.1-alpine
+    digest: sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 4Gi}
+
+meilisearch:
+  # -- Full text search
+  enabled: true
+  image:
+    repository: getmeili/meilisearch
+    tag: v1.60.1
+    digest: sha256:886ac790377daf1aa13a837c59591bd763c3d4917c22e098fa86d684dfdba9e3
+  # -- Memory used by the indexing. Without it, Meilisearch takes two thirds of the node
+  maxIndexingMemory: 4Gb
+  maxIndexingThreads: 4
+  persistence:
+    size: 100Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 8Gi}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ail.example.com
+  # -- Secret holding the TLS certificate. AIL itself only speaks plain HTTP
+  tlsSecretName: ""
+
+networkPolicy:
+  # -- Isolate every component. AIL then only reaches its databases, Lacus and the DNS
+  enabled: true
+  # -- Who may reach the web interface and its API, as NetworkPolicy peers. Empty = the namespace of the release
+  ingressFrom: []
+  # -- Egress rules added to AIL: ZMQ feed, remote AIL, MISP, mail server
+  extraEgress: []
+
+serviceAccount:
+  create: true
+  name: ""
+
+# -- Applied to every pod
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
+# -- Applied to every container
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+podAnnotations: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

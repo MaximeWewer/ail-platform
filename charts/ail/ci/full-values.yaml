@@ -1,0 +1,19 @@
+commonLabels: {team: "security"}
+secret: {existingSecret: ail-secrets}
+config:
+  ZMQ_Global: {address: "tcp://feed.example.com:5556"}
+dns: 192.0.2.53
+global: {storageClass: fast}
+meilisearch: {enabled: false}
+ingress: {enabled: true, className: nginx, host: ail.example.com, tlsSecretName: ail-tls}
+networkPolicy:
+  ingressFrom: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]
+  extraEgress: [{to: [{ipBlock: {cidr: 192.0.2.10/32}}], ports: [{protocol: TCP, port: 5556}]}]
+tolerations: [{key: role, value: ail, effect: NoSchedule}]
+nodeSelector: {role: ail}
+extraEnv: [{name: AIL_OCR_THREADS, value: "4"}]
+jwt:
+  jwksUrl: https://proxy.example.com/.well-known/jwks.json
+  issuer: https://proxy.example.com
+  audience: http://ail.ail.svc:7000
+  roles: {ail-admins: admin, analysts: user}

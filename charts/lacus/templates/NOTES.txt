@@ -1,0 +1,12 @@
+URL of Lacus for AIL:
+
+  http://{{ include "lacus.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.networkPolicy.clusterDomain }}:{{ .Values.web.service.port }}
+{{- if not .Values.runtimeClassName }}
+
+WARNING: Chromium runs without its own sandbox, and the container is the only barrier against a hostile page.
+Set runtimeClassName to a sandboxed runtime such as gVisor.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: without network policy, a hostile page can reach your internal networks.
+{{- end }}

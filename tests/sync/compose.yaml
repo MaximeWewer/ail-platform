@@ -1,0 +1,21 @@
+# An AIL reduced to its databases and one container, see tests/sync.sh.
+services:
+  peer:
+    extends:
+      file: compose.yaml
+      service: workers
+    command: ${PEER_COMMAND:?}
+    environment:
+      AIL_SYNC_CERT_DIR: /sync
+      AIL_SYNC_CA_FILE: /sync/ca.crt
+    volumes:
+      - ${PEER_CERTS:?}:/sync:ro
+    networks:
+      backend:
+      peers:
+        aliases: ["${PEER_NAME:?}"]
+
+networks:
+  peers:
+    name: ail-sync-peers
+    external: true

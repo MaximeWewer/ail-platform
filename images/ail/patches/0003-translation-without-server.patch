@@ -1,0 +1,13 @@
+diff --git a/bin/lib/Language.py b/bin/lib/Language.py
+index 12d19bb9..ca95923b 100755
+--- a/bin/lib/Language.py
++++ b/bin/lib/Language.py
+@@ -972,6 +972,8 @@ def get_translation_languages():
+     return LIST_LANGUAGES
+ 
+ def ping_libretranslate():
++    if not get_translator_instance():
++        return False
+     return LanguageTranslator().ping()
+ 
+ def translate(content, source, target="en", filter_same_content=False):

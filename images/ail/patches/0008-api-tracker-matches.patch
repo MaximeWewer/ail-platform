@@ -1,0 +1,156 @@
+diff --git a/bin/lib/Tracker.py b/bin/lib/Tracker.py
+index fcbfea17..f835a063 100755
+--- a/bin/lib/Tracker.py
++++ b/bin/lib/Tracker.py
+@@ -1261,6 +1261,62 @@ def api_check_tracker_acl(tracker_uuid, user_org, user_id, user_role, action):
+ 
+ ## --ACL-- ##
+ 
++MATCHES_MAX_DAYS = 31
++MATCHES_MAX_LIMIT = 1000
++
++def api_get_trackers_matches(user_org, user_id, user_role, date_from=None, date_to=None, status='all', limit=None, offset=None):
++    """List the objects matched by the trackers a user can view, without their content."""
++    today = Date.get_today_date_str()
++    date_from = date_from or today
++    date_to = date_to or today
++    for date in (date_from, date_to):
++        if len(date) != 8 or not date.isascii() or not date.isdigit() or not Date.validate_str_date(date):
++            return {'status': 'error', 'reason': 'Invalid date, expected YYYYMMDD'}, 400
++    if date_from > date_to:
++        return {'status': 'error', 'reason': 'date_from is after date_to'}, 400
++    days = Date.get_daterange(date_from, date_to)
++    if len(days) > MATCHES_MAX_DAYS:
++        return {'status': 'error', 'reason': f'Date range too large, {MATCHES_MAX_DAYS} days at most'}, 400
++    if status != sanitize_match_status(status):
++        return {'status': 'error', 'reason': 'Invalid status'}, 400
++    try:
++        limit = int(limit) if limit else 500
++        offset = int(offset) if offset else 0
++    except ValueError:
++        return {'status': 'error', 'reason': 'Invalid limit or offset'}, 400
++    if not 1 <= limit <= MATCHES_MAX_LIMIT or offset < 0:
++        return {'status': 'error', 'reason': f'Invalid limit or offset, limit is {MATCHES_MAX_LIMIT} at most'}, 400
++
++    if user_role == 'admin':
++        trackers = set(get_trackers())
++    else:
++        trackers = get_global_trackers() | get_user_trackers(user_id) | get_org_trackers(user_org)
++
++    matches = []
++    for tracker_uuid in trackers:
++        tracker = Tracker(tracker_uuid)
++        for day in days:
++            for obj_gid in filter_matches_by_status(tracker, tracker.get_objs_by_date(day), status):
++                matches.append((day, tracker_uuid, obj_gid))
++    matches.sort()
++
++    metas = {}
++    results = []
++    for day, tracker_uuid, obj_gid in matches[offset:offset + limit]:
++        tracker = Tracker(tracker_uuid)
++        if tracker_uuid not in metas:
++            metas[tracker_uuid] = {'uuid': tracker_uuid,
++                                   'type': tracker.get_type(),
++                                   'tracked': tracker.get_tracked(),
++                                   'description': tracker.get_description(),
++                                   'tags': sorted(tracker.get_tags())}
++        obj_type, subtype, obj_id = obj_gid.split(':', 2)
++        results.append({'date': day,
++                        'status': tracker.get_obj_status(obj_gid),
++                        'tracker': metas[tracker_uuid],
++                        'obj': {'type': obj_type, 'subtype': subtype, 'id': obj_id}})
++    return {'date_from': date_from, 'date_to': date_to, 'total': len(matches), 'offset': offset, 'matches': results}, 200
++
+ def api_get_nb_year_tracker(tracker_uuid, year):
+     tracker = Tracker(tracker_uuid)
+     if not tracker.exists():
+diff --git a/doc/api.md b/doc/api.md
+index 51e14c28..7a62218f 100644
+--- a/doc/api.md
++++ b/doc/api.md
+@@ -982,6 +982,47 @@ curl https://127.0.0.1:7000/api/v1/get/tracker/item --header "Authorization: iHc
+ 
+ 
+ 
++### List tracker matches: `api/v1/trackers/matches`
++
++Lists the objects matched by the trackers that the user can view: global ones, those of their organisation and their own. It never returns the content of the objects.
++
++This is the only endpoint open to the `read_only` role: the API key of such a user can do nothing else.
++
++**Method**: `GET`
++
++#### Parameters
++
++- `date_from`, `date_to`: `YYYYMMDD`, today by default, 31 days at most
++- `status`: `all` (default), `unread`, `read`, `done` or `rejected`
++- `limit`: 500 by default, 1000 at most
++- `offset`: 0 by default
++
++#### Example
++
++```text
++curl "https://127.0.0.1:7000/api/v1/trackers/matches?date_from=20260101&status=unread" \
++  --header "Authorization: YOUR_API_KEY"
++```
++
++#### Success response
++
++```json
++{
++  "date_from": "20260101",
++  "date_to": "20260102",
++  "total": 1,
++  "offset": 0,
++  "matches": [
++    {
++      "date": "20260102",
++      "status": "unread",
++      "tracker": {"uuid": "<uuid>", "type": "word", "tracked": "example", "description": "", "tags": []},
++      "obj": {"type": "item", "subtype": "", "id": "<item id>", "url": "<link>"}
++    }
++  ]
++}
++```
++
+ ## Domain
+ 
+ 
+diff --git a/var/www/blueprints/api_rest.py b/var/www/blueprints/api_rest.py
+index 4d2f6bd1..c443f0cd 100644
+--- a/var/www/blueprints/api_rest.py
++++ b/var/www/blueprints/api_rest.py
+@@ -28,6 +28,7 @@ from lib import image_similarity
+ 
+ from lib import Investigations
+ from lib import Tag
++from lib import Tracker
+ 
+ from lib.objects import ail_objects
+ from lib.objects import Domains
+@@ -406,6 +407,24 @@ def objects_titles_download_unsafe():
+                     all_titles[title_content].append(domain.get_id())
+     return Response(json.dumps(all_titles), mimetype='application/json'), 200
+ 
++# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
++# # # # # # # # # # # # # # #     TRACKERS     # # # # # # # # # # # # # # # # # #
++# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
++
++# The only endpoint open to read_only users: their API key can do nothing else.
++@api_rest.route("api/v1/trackers/matches", methods=['GET'])
++@token_required('read_only')
++def v1_trackers_matches():
++    user_org, user_id, user_role = ail_api.get_basic_user_meta(get_auth_from_header())
++    r = Tracker.api_get_trackers_matches(user_org, user_id, user_role,
++                                         date_from=request.args.get('date_from'), date_to=request.args.get('date_to'),
++                                         status=request.args.get('status', 'all'),
++                                         limit=request.args.get('limit'), offset=request.args.get('offset'))
++    for match in r[0].get('matches', []):
++        obj = match['obj']
++        obj['url'] = ail_objects.get_object_link(obj['type'], obj['subtype'], obj['id'])
++    return create_json_response(r[0], r[1])
++
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+ # # # # # # # # # # # # # # #      INVESTIGATIONS     # # # # # # # # # # # # # # #
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #

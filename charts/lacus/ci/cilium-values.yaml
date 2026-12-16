@@ -1,0 +1,5 @@
+runtimeClassName: gvisor
+networkPolicy: {flavor: cilium}
+tor: {extraConfig: "ExcludeExitNodes {xx}", persistence: {enabled: false}}
+tolerations: [{key: role, value: crawl, effect: NoSchedule}]
+nodeSelector: {role: crawl}

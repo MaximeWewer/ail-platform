@@ -1,0 +1,177 @@
+diff --git a/var/www/Flask_server.py b/var/www/Flask_server.py
+index a21c9224..cc5979d5 100755
+--- a/var/www/Flask_server.py
++++ b/var/www/Flask_server.py
+@@ -32,6 +32,7 @@ from packages.git_status import clear_git_meta_cache
+ 
+ # Import config
+ import Flask_config
++import jwt_auth
+ 
+ # Import Blueprint
+ from blueprints.root import root
+@@ -203,6 +204,9 @@ def add_header(response):
+         response.headers['Cache-Control'] = 'private, max-age=0'
+     return response
+ 
++# ========= SSO ========
++jwt_auth.init_app(app, baseUrl)
++
+ # ========== USERS ============
+ @app.before_request
+ def before_request():
+diff --git a/var/www/jwt_auth.py b/var/www/jwt_auth.py
+new file mode 100644
+index 00000000..43807151
+--- /dev/null
++++ b/var/www/jwt_auth.py
+@@ -0,0 +1,149 @@
++#!/usr/bin/env python3
++# -*-coding:UTF-8 -*
++"""
++Single sign-on with a JWT added by an authenticating reverse proxy. Off unless these variables are set:
++
++    AIL_JWT_JWKS_URL     public keys of the proxy
++    AIL_JWT_ISSUER       expected "iss" claim
++    AIL_JWT_AUDIENCE     expected "aud" claim
++    AIL_JWT_ROLES        AIL role of each role of the proxy: "ail-admins=admin,analysts=user"
++
++Optional:
++    AIL_JWT_HEADER       header that holds the token, "Teleport-Jwt-Assertion" by default
++    AIL_JWT_USER_CLAIM   "username" by default
++    AIL_JWT_ROLES_CLAIM  "roles" by default
++
++Accounts are created at the first login. Their role follows the proxy at each request. A local account
++is never opened this way. The REST API keeps its own keys.
++"""
++
++import os
++import re
++import sys
++
++import jwt
++
++from flask import Response, request
++from flask_login import current_user, login_user
++
++sys.path.append(os.environ['AIL_BIN'])
++##################################
++# Import Project packages
++##################################
++from lib import ail_logger
++from lib import ail_orgs
++from lib import ail_users
++
++ALGORITHMS = ['ES256', 'RS256']
++CREATOR = 'jwt'
++REQUIRED = ('AIL_JWT_JWKS_URL', 'AIL_JWT_ISSUER', 'AIL_JWT_AUDIENCE', 'AIL_JWT_ROLES')
++REGEX_USER_ID = re.compile(r'[a-z0-9][a-z0-9._@+-]{0,127}')
++
++access_logger = ail_logger.get_access_config()
++
++
++class AccessRefused(Exception):
++    pass
++
++
++def parse_roles(value):
++    roles = {}
++    for pair in value.split(','):
++        name, _, role = pair.strip().rpartition('=')
++        if not name or not ail_users.exists_role(role):
++            raise ValueError(f'AIL_JWT_ROLES: invalid value: {pair}')
++        roles[name] = role
++    return roles
++
++
++class JWTAuth:
++    def __init__(self):
++        self.issuer = os.environ['AIL_JWT_ISSUER']
++        self.audience = os.environ['AIL_JWT_AUDIENCE']
++        self.roles = parse_roles(os.environ['AIL_JWT_ROLES'])
++        self.header = os.environ.get('AIL_JWT_HEADER') or 'Teleport-Jwt-Assertion'
++        self.user_claim = os.environ.get('AIL_JWT_USER_CLAIM') or 'username'
++        self.roles_claim = os.environ.get('AIL_JWT_ROLES_CLAIM') or 'roles'
++        self.keys = jwt.PyJWKClient(os.environ['AIL_JWT_JWKS_URL'], timeout=5)
++
++    def get_claims(self, token):
++        if jwt.get_unverified_header(token).get('kid'):
++            keys = [self.keys.get_signing_key_from_jwt(token)]
++        else:
++            # Some proxies do not name their key.
++            keys = self.keys.get_jwk_set().keys
++        for key in keys:
++            try:
++                return jwt.decode(token, key, algorithms=ALGORITHMS, issuer=self.issuer, audience=self.audience,
++                                  leeway=30, options={'require': ['exp', 'iss', 'aud']})
++            except jwt.InvalidSignatureError:
++                continue
++        raise jwt.InvalidSignatureError('unknown key')
++
++    def get_role(self, claims):
++        names = claims.get(self.roles_claim) or []
++        if isinstance(names, str):
++            names = [names]
++        granted = {self.roles[name] for name in names if name in self.roles}
++        # Lowest role first
++        for role in reversed(ail_users._get_users_roles_list()):
++            if role in granted:
++                return role
++        raise AccessRefused('no role in AIL')
++
++    def get_user(self, claims):
++        user_id = str(claims.get(self.user_claim) or '').lower()
++        if not REGEX_USER_ID.fullmatch(user_id):
++            raise AccessRefused('invalid username')
++        role = self.get_role(claims)
++
++        user = ail_users.AILUser.get(user_id)
++        if not user.exists():
++            # The oldest one is the default organisation.
++            org = min(map(ail_orgs.Organisation, ail_orgs.get_orgs()), key=lambda o: o.get_date_created() or '')
++            ail_users.create_user(user_id, admin_id=CREATOR, chg_passwd=False, org_uuid=org.get_uuid(), role=role)
++            self.log('JWT: user created', user_id)
++        elif ail_users.get_user_creator(user_id) != CREATOR:
++            raise AccessRefused('a local account has the same name')
++        elif user.is_disabled():
++            raise AccessRefused('user disabled')
++        elif user.get_role() != role:
++            ail_users.set_user_role(user_id, role)
++            self.log(f'JWT: new role, {role}', user_id)
++        return user
++
++    def log(self, message, user_id):
++        access_logger.info(message, extra={'user_id': user_id, 'ip_address': request.access_route[0],
++                                           'user_agent': request.user_agent})
++
++    def login(self):
++        token = request.headers.get(self.header)
++        if not token:
++            return None
++        try:
++            user = self.get_user(self.get_claims(token))
++        except (jwt.PyJWTError, AccessRefused) as e:
++            self.log(f'JWT: login refused, {type(e).__name__}: {e}', '')
++            return Response('Access refused\n', 403, mimetype='text/plain')
++
++        if not current_user.is_authenticated or current_user.get_user_id() != user.get_user_id():
++            if not ail_users.is_user_logged(user.get_user_id()):
++                user.rotate_session()
++            login_user(user)
++            user.update_last_login()
++            self.log('JWT: login', user.get_user_id())
++        return None
++
++
++def init_app(app, base_url=''):
++    missing = [name for name in REQUIRED if not os.environ.get(name)]
++    if len(missing) == len(REQUIRED):
++        return
++    if missing:
++        sys.exit(f'JWT login: {", ".join(missing)} missing')
++    auth = JWTAuth()
++
++    @app.before_request
++    def jwt_login():
++        if not request.path.startswith(f'{base_url}/api/'):
++            return auth.login()

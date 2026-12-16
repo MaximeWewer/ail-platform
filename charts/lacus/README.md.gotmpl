@@ -1,0 +1,53 @@
+# lacus
+
+{{ template "chart.description" . }}
+
+```bash
+helm install lacus oci://ghcr.io/maximewewer/charts/lacus -n lacus --create-namespace \
+  --set runtimeClassName=gvisor
+```
+
+Then give `http://lacus.lacus.svc.cluster.local:7100` to the `ail` chart.
+
+## What runs
+
+| Workload | Content |
+| --- | --- |
+| `lacus` | One pod: API, capture manager with Chromium, and Valkey behind a unix socket |
+| `lacus-tor` | Tor client |
+
+Captures stay in memory until they expire. Nothing but the state of Tor is written to a volume.
+
+## Isolation
+
+Lacus opens hostile pages, so the chart assumes that its browser will be compromised one day.
+
+- **Tor is its only way out**, for ordinary sites too (`proxy.all`). A site that blocks Tor cannot be captured.
+- Only the namespace of AIL reaches the API, which has no authentication.
+- Tor cannot reach the ranges of `networkPolicy.blockedRanges`. **Add your own public prefixes to it.**
+- `networkPolicy.flavor: cilium` also limits the DNS queries to the name of the proxy. Otherwise, a compromised browser can send data out through DNS names.
+- **Chromium runs without its own sandbox**: Playwright disables it. Set `runtimeClassName` to a sandboxed runtime such as gVisor, and use a dedicated node.
+
+## gVisor
+
+`runtimeClassName: gvisor` runs the whole pod in a gVisor sandbox. The charts are tested this way before each release of the images. The node needs `runsc` and `containerd-shim-runsc-v1`, and this containerd 2 configuration:
+
+```toml
+# /etc/containerd/conf.d/50-gvisor.toml, or at the end of config.toml
+version = 3
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runsc]
+  runtime_type = 'io.containerd.runsc.v1'
+  # Lets the containers of the pod share the socket of Valkey. Lacus does not start without it.
+  pod_annotations = ['dev.gvisor.spec.mount.*']
+```
+
+```yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: gvisor}
+handler: runsc
+```
+
+When Cilium replaces kube-proxy, also set `socketLB.hostNamespaceOnly=true`. Otherwise, sandboxed pods reach neither the DNS nor any Service.
+
+{{ template "chart.valuesSection" . }}

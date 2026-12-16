@@ -1,0 +1,62 @@
+{{- $name := printf "%s-kvrocks" (include "ail.fullname" .) }}
+{{- $labels := dict "root" . "component" "kvrocks" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    {{- include "ail.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: kvrocks, port: 6383, targetPort: kvrocks}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ail.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "ail.podCommon" . | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        {{- include "ail.genConfig" . | nindent 8 }}
+      containers:
+        - name: kvrocks
+          image: {{ include "ail.image" (dict "root" . "image" .Values.kvrocks.image) }}
+          command: ["kvrocks", "-c", "/config/kvrocks.conf"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: kvrocks, containerPort: 6383}
+          startupProbe:
+            tcpSocket: {port: kvrocks}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            tcpSocket: {port: kvrocks}
+          livenessProbe:
+            tcpSocket: {port: kvrocks}
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.kvrocks.resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /kvrocks-data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- include "ail.configVolumes" . | nindent 8 }}
+  {{- include "ail.claim" (dict "root" . "persistence" .Values.kvrocks.persistence) | nindent 2 }}

@@ -1,0 +1,8 @@
+*
+!common
+!ail/build
+!ail/patches
+!ail/requirements/requirements.lock
+!ail/launcher.py
+!lacus/build
+!tor/torrc

@@ -1,0 +1,24 @@
+{{- $proxy := include "lacus.proxyUrl" . }}
+{{- $config := dict
+  "loglevel" "INFO"
+  "website_listen_ip" "0.0.0.0"
+  "website_listen_port" 7100
+  "systemd_service_name" "lacus"
+  "concurrent_captures" (int .Values.capture.concurrent)
+  "max_capture_time" (int .Values.capture.maxTime)
+  "expire_results" (int .Values.capture.expireResults)
+  "max_retries" (int .Values.capture.maxRetries)
+  "only_global_lookups" true
+  "allow_headed" false
+  "tor_proxy" (dict "server" $proxy)
+  "global_proxy" (dict "enable" .Values.proxy.all "server" $proxy "username" "" "password" "")
+}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "lacus.fullname" . }}
+  labels:
+    {{- include "lacus.labels" (dict "root" . "component" "lacus") | nindent 4 }}
+data:
+  generic.json: |
+    {{- toPrettyJson $config | nindent 4 }}

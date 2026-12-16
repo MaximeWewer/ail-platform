@@ -1,0 +1,26 @@
+diff --git a/bin/modules/CodeReader.py b/bin/modules/CodeReader.py
+index cf83111a..c9aecc7d 100755
+--- a/bin/modules/CodeReader.py
++++ b/bin/modules/CodeReader.py
+@@ -14,7 +14,11 @@ import sys
+ 
+ import cv2
+ from pyzbar.pyzbar import decode
+-from qreader import QReader
++
++try:
++    from qreader import QReader
++except ImportError:  # Optional, it requires PyTorch
++    QReader = None
+ 
+ sys.path.append(os.environ['AIL_BIN'])
+ ##################################
+@@ -116,7 +120,7 @@ class CodeReader(AbstractModule):
+ 
+         # Qreader
+         # Do not require inverted image
+-        if qr_codes and not qrcodes:
++        if QReader and qr_codes and not qrcodes:
+             # # # # 0.5s per image
+             try:
+                 qreader = QReader()

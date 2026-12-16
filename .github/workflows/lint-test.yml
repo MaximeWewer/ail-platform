@@ -1,0 +1,40 @@
+name: lint and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  charts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@v5
+
+      - name: Install helm-docs
+        run: go install github.com/norwoodj/helm-docs/cmd/helm-docs@v1.14.2
+
+      - name: READMEs up to date
+        run: PATH="$PATH:$(go env GOPATH)/bin" make docs-check
+
+      - name: Lint, render and validate
+        run: |
+          pip install --quiet pyyaml
+          make lint template kubeconform
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Lint the Dockerfiles and the compose file
+        run: make lint-images

@@ -1,0 +1,16 @@
+{{- if .Values.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ail.fullname" . }}
+  labels:
+    {{- include "ail.labels" (dict "root" . "component" "common") | nindent 4 }}
+data:
+  core.cfg: |
+    {{- range $section, $options := .Values.config }}
+    [{{ $section }}]
+    {{- range $key, $value := $options }}
+    {{ $key }} = {{ $value }}
+    {{- end }}
+    {{- end }}
+{{- end }}

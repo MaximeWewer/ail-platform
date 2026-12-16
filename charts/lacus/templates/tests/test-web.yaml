@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "lacus.fullname" . }}-test
+  labels:
+    {{- include "lacus.labels" (dict "root" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  {{- include "lacus.podCommon" . | nindent 2 }}
+  containers:
+    - name: test
+      image: {{ include "lacus.image" (dict "root" . "image" .Values.image.web) }}
+      command: ["/usr/bin/python3", "-c"]
+      args: ["import urllib.request as r; assert r.urlopen('http://{{ include "lacus.fullname" . }}:{{ .Values.web.service.port }}/redis_up', timeout=10).read().strip() == b'true'"]
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}

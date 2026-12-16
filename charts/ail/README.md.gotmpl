@@ -1,0 +1,72 @@
+# ail
+
+{{ template "chart.description" . }}
+
+```bash
+kubectl create namespace ail
+kubectl -n ail create secret generic ail-secrets \
+  --from-literal=ail-secret="$(openssl rand -hex 32)" \
+  --from-literal=meilisearch-key="$(openssl rand -hex 24)"
+
+helm install ail oci://ghcr.io/maximewewer/charts/ail -n ail \
+  --set secret.existingSecret=ail-secrets \
+  --set lacus.url=http://lacus.lacus.svc.cluster.local:7100
+```
+
+Without `secret.existingSecret`, the chart generates the Secret. **Do not rely on it with Argo CD**: it renders the chart without access to the cluster, and would change the passwords at each synchronisation.
+
+## What runs
+
+| Workload | Content |
+| --- | --- |
+| `ail` | One pod: web server and modules, which share the same volume |
+| `ail-kvrocks` | Main database |
+| `ail-valkey` | Queues and cache, lost at restart |
+| `ail-meilisearch` | Full text search, optional |
+
+- Every pod writes its own `core.cfg` from the Secret. To change the configuration, use `config`.
+- Every pod follows the `restricted` Pod Security Standard.
+- AIL has **no access to Internet** by default. A ZMQ feed, a remote AIL or a mail server needs a rule in `networkPolicy.extraEgress`.
+- AIL only speaks plain HTTP: set `ingress.tlsSecretName`, or use a gateway that adds TLS.
+
+## Network policy
+
+Reach the web interface from an ingress controller:
+
+```yaml
+networkPolicy:
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+```
+
+## Synchronisation with other AIL servers
+
+Off by default. Add a worker with the `sync` group, the certificate of the server, and the certificates of the remote servers:
+
+```yaml
+workers:
+  sync:
+    run: [sync]
+    resources: {}
+extraEnv:
+  - {name: AIL_SYNC_CERT_DIR, value: /sync}
+  - {name: AIL_SYNC_CA_FILE, value: /sync/ca.crt}
+extraVolumes:
+  - name: sync
+    secret: {secretName: ail-sync} # keys: server.crt, server.key, ca.crt
+extraVolumeMounts:
+  - {name: sync, mountPath: /sync, readOnly: true}
+```
+
+The server listens on port 4443: add a Service and network policy rules for it.
+
+## Backup
+
+Back up the volumes `data-ail-0` and `data-ail-kvrocks-0`, and the Secret. Without the Secret, Kvrocks refuses AIL. The Meilisearch index can be rebuilt.
+
+## Upgrade
+
+The `init` container applies the AIL updates to the database before the modules start. Take a snapshot of the volumes first: there is no way back.
+
+{{ template "chart.valuesSection" . }}

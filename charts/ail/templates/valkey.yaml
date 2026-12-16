@@ -1,0 +1,53 @@
+{{- $name := printf "%s-valkey" (include "ail.fullname" .) }}
+{{- $labels := dict "root" . "component" "valkey" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    {{- include "ail.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: valkey, port: 6379, targetPort: valkey}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ail.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "ail.podCommon" . | nindent 6 }}
+      containers:
+        - name: valkey
+          image: {{ include "ail.image" (dict "root" . "image" .Values.valkey.image) }}
+          # No password: AIL cannot send one, the network policy protects it.
+          command: ["valkey-server", "--protected-mode", "no", "--save", "", "--appendonly", "no"]
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - {name: valkey, containerPort: 6379}
+          readinessProbe:
+            exec: {command: ["valkey-cli", "ping"]}
+          livenessProbe:
+            tcpSocket: {port: valkey}
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.valkey.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          emptyDir: {}

@@ -1,0 +1,125 @@
+# -- Override the chart name in the labels. The chart `ail` opens its network policy to `lacus`
+nameOverride: ""
+# -- Override the full name of the resources
+fullnameOverride: ""
+# -- Labels added to every resource
+commonLabels: {}
+
+image:
+  # -- API
+  web:
+    repository: ghcr.io/maximewewer/lacus-web
+    # -- Defaults to the appVersion of the chart
+    tag: ""
+    digest: ""
+  # -- Capture manager, with Chromium
+  capture:
+    repository: ghcr.io/maximewewer/lacus-capture
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# -- RuntimeClass of the Lacus pod, such as `gvisor`. Recommended: Chromium runs without its own sandbox.
+# gVisor needs some settings on the node, see the gVisor section.
+runtimeClassName: ""
+
+capture:
+  # -- Captures at the same time, about 2 GB of memory each
+  concurrent: 4
+  # -- Maximum duration of a capture, in seconds
+  maxTime: 3600
+  # -- Time during which a result can be fetched, in seconds. Results stay in memory
+  expireResults: 36000
+  maxRetries: 3
+  # -- Size of /dev/shm, used by Chromium
+  shmSize: 2Gi
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {memory: 10Gi}
+
+web:
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  service:
+    type: ClusterIP
+    port: 7100
+
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: 8.1-alpine
+    digest: sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+  # -- Beyond it, the oldest results are dropped. Keep it below the memory limit
+  maxmemory: 5gb
+  resources:
+    requests: {cpu: 100m, memory: 1Gi}
+    limits: {memory: 6Gi}
+
+proxy:
+  # -- Send every capture through the proxy, not only the .onion ones. `false` opens Internet to the Lacus pod
+  all: true
+  # -- SOCKS5 proxy used when `tor.enabled` is `false`
+  url: ""
+  # -- Egress rule to this proxy, as NetworkPolicy egress rules
+  egress: []
+
+tor:
+  enabled: true
+  image:
+    repository: ghcr.io/maximewewer/tor
+    tag: ""
+    digest: ""
+  # -- Lines added to torrc, such as bridges
+  extraConfig: ""
+  persistence:
+    # -- Keep the same entry guards after a restart, which is safer
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+networkPolicy:
+  # -- Isolate Lacus and Tor
+  enabled: true
+  # -- `kubernetes` or `cilium`. `cilium` also restricts the DNS queries of Lacus to the name of the proxy
+  flavor: kubernetes
+  # -- Namespace of AIL, the only one that reaches the API
+  ailNamespace: ail
+  # -- Ranges that neither Tor nor Lacus may reach. Add your own public prefixes
+  blockedRanges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - 127.0.0.0/8
+  # -- Domain of the cluster
+  clusterDomain: cluster.local
+
+serviceAccount:
+  create: true
+  name: ""
+
+# -- Applied to every pod
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
+# -- Applied to every container
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+podAnnotations: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

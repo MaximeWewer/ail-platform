@@ -1,0 +1,19 @@
+AIL starts in a few minutes. Password of admin@admin.test, to change at the first login:
+
+  kubectl -n {{ .Release.Namespace }} exec {{ include "ail.fullname" . }}-0 -c web -- \
+    /usr/bin/python3 -c "print(open('/data/DEFAULT_PASSWORD').read())"
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ail.fullname" . }} 7000:{{ .Values.web.service.port }}
+
+Then delete this file:
+
+  kubectl -n {{ .Release.Namespace }} exec {{ include "ail.fullname" . }}-0 -c web -- \
+    /usr/bin/python3 -c "import os; os.remove('/data/DEFAULT_PASSWORD')"
+{{- if not .Values.secret.existingSecret }}
+
+The Secret {{ include "ail.fullname" . }} was generated. With Argo CD, set secret.existingSecret instead.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: without network policy, Valkey answers to any pod of the cluster, without password.
+{{- end }}

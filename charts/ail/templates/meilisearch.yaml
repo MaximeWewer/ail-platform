@@ -1,0 +1,67 @@
+{{- if .Values.meilisearch.enabled }}
+{{- $name := printf "%s-meilisearch" (include "ail.fullname" .) }}
+{{- $labels := dict "root" . "component" "meilisearch" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    {{- include "ail.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 7700, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ail.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "ail.podCommon" . | nindent 6 }}
+      containers:
+        - name: meilisearch
+          image: {{ include "ail.image" (dict "root" . "image" .Values.meilisearch.image) }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - {name: MEILI_ENV, value: production}
+            - {name: MEILI_NO_ANALYTICS, value: "true"}
+            - {name: MEILI_DB_PATH, value: /meili_data/data.ms}
+            - {name: MEILI_DUMP_DIR, value: /meili_data/dumps}
+            - {name: MEILI_SNAPSHOT_DIR, value: /meili_data/snapshots}
+            - {name: MEILI_MAX_INDEXING_MEMORY, value: {{ .Values.meilisearch.maxIndexingMemory | quote }}}
+            - {name: MEILI_MAX_INDEXING_THREADS, value: {{ .Values.meilisearch.maxIndexingThreads | quote }}}
+            - name: MEILI_MASTER_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "ail.secretName" . }}, key: meilisearch-key}
+          ports:
+            - {name: http, containerPort: 7700}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.meilisearch.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /meili_data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  {{- include "ail.claim" (dict "root" . "persistence" .Values.meilisearch.persistence) | nindent 2 }}
+{{- end }}
