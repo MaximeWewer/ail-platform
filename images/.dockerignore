@@ -4,5 +4,6 @@
 !ail/patches
 !ail/requirements/requirements.lock
 !ail/launcher.py
+!ail/watch.py
 !lacus/build
 !tor/torrc

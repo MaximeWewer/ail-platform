@@ -26,7 +26,7 @@ Without `secret.existingSecret`, the chart generates the Secret. **Do not rely o
 
 - Every pod writes its own `core.cfg` from the Secret. To change the configuration, use `config`.
 - Every pod follows the `restricted` Pod Security Standard.
-- AIL has **no access to Internet** by default. A ZMQ feed, a remote AIL or a mail server needs a rule in `networkPolicy.extraEgress`.
+- AIL has **no access to Internet** by default, see [Internet access](#internet-access).
 - AIL only speaks plain HTTP: set `ingress.tlsSecretName`, or use a gateway that adds TLS.
 
 ## Network policy
@@ -39,6 +39,103 @@ networkPolicy:
     - namespaceSelector:
         matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
 ```
+
+## Internet access
+
+The sites that AIL crawls go through Lacus, which has its own rules. AIL itself calls a few online services. When the network drops a call, AIL waits for about two minutes, and the page or the module hangs.
+
+| Name | Called | Without it |
+| --- | --- | --- |
+| `onion.ail-project.org` | Before each `.onion`, to skip the ones reported for child abuse. It receives their names | **No `.onion` is crawled**, unless `onionFilter` is off |
+| `pssh.circl.lu` | After each site, when `passiveSsh` is on. It receives the name of every site | Ten seconds lost per site |
+| `vulnerability.circl.lu` | When a page shows a CVE | No details |
+| `rulezet.org`, `www.virustotal.com`, `blockchain.info` | On demand, from the interface | That button fails |
+
+With Cilium, `networkPolicy.allowedDomains` opens HTTPS to these names only:
+
+```yaml
+networkPolicy:
+  allowedDomains: [onion.ail-project.org, vulnerability.circl.lu]
+```
+
+`hubble observe --from-pod ail/ail-0 --verdict DROPPED` shows the refused calls. With another network plugin, use `networkPolicy.extraEgress`, which takes addresses. It is also the place for a ZMQ feed, a remote AIL or a mail server.
+
+## Watch list
+
+What AIL searches, and the sites that it reads, as values of the chart:
+
+```yaml
+watch:
+  enabled: true
+  list:
+    searches:                         # shortcuts, turned into regexes
+      domains: [example.com]          # with its subdomains and mail addresses
+      prefixes: [192.0.2.0/24]        # IPv4, from /16 to /32
+      asns: [64496]
+      brands: [Example Corp]          # space, hyphen, underscore or nothing between the words
+      texts: [srv-backup-01]          # exact text, in any case: hash, host name, mail address
+    trackers:                         # the types of AIL, for the rest
+      - {name: product, type: word, value: exampleproduct}
+      - {name: stolen access, type: set, value: [vpn, password, example], min: 2}
+      - {name: lookalikes, type: regex, value: '(?i)\bexamp[l1]e-[a-z]+\.com\b', objects: [title, item]}
+      - {name: typosquatting, type: typosquatting, value: example.com}
+      - {name: AWS keys, type: yara_default, value: api-keys/aws_api.yar, tags: [cloud]}
+      - name: internal document
+        type: yara
+        objects: {decoded: {mimetypes: [text/plain]}, item: {}}
+        value: |
+          rule internal_document {
+            strings: $a = "EXAMPLE CORP INTERNAL" nocase
+            condition: $a
+          }
+    sources:
+      sites:
+        - https://www.example.org/
+        - {url: https://www.example.net/news, frequency: 6h, depth: 1}
+      telegram:                       # public preview of the channels, without an account
+        frequency: 6h
+        channels: [example]
+    options:
+      onionFilter: true
+      passiveSsh: false               # restart AIL after a change
+      tag: watch                      # set on the objects that match
+      userAgent: ""                   # empty = the one of AIL
+```
+
+### Trackers
+
+| `type` | `value` |
+| --- | --- |
+| `word` | One word, letters and digits only |
+| `set` | A list of words, `min` of them in the same object |
+| `regex` | A Python regular expression |
+| `typosquatting` | A domain: AIL computes its lookalikes, and compares the host names found in the items |
+| `yara` | A YARA rule |
+| `yara_default` | The path of a [rule shipped with AIL](https://github.com/ail-project/ail-yara-rules/tree/master/rules) |
+
+`objects` limits a tracker to some types of objects, all by default:
+
+| Object | Content |
+| --- | --- |
+| `item` | Text of a page, a paste or a file |
+| `title` | Title of a page |
+| `message` | Chat message, from an AIL feeder |
+| `decoded` | File found encoded in an item (base64, hexadecimal...). Only text, except with YARA |
+| `file-name` | Name of a file shared in a chat |
+| `pgp` | Name or mail address of a PGP key |
+| `ocr`, `qrcode`, `barcode` | Text read in an image. The watch list keeps no image: only for what comes from elsewhere |
+
+AIL cannot track its other objects: domains, favicons, user names, IP addresses, cryptocurrency addresses, CVE... To find one, search its text in the items. An object can also have the filters of AIL: `{item: {sources: [...]}}`, `mimetypes` for `decoded`, `subtypes` for `pgp`.
+
+### Rules
+
+- `frequency` is `hourly`, `daily` (default), `weekly`, `monthly` or a number of hours. `depth` is the number of links followed, from 0 (default) to 2.
+- The sites are read through Tor, as text: no screenshot is kept.
+- Removing a line removes it from AIL, **with its matches**. Renaming a tracker does the same.
+- A mistake in the list changes nothing in AIL: the log says why.
+- To keep the list in a ConfigMap of your own, under the key `watch.yaml`, use `watch.existingConfigMap`.
+
+What was applied, or refused: `kubectl -n ail logs ail-0 -c watch`.
 
 ## Synchronisation with other AIL servers
 

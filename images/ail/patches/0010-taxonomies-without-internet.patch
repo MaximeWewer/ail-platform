@@ -1,0 +1,14 @@
+diff --git a/bin/lib/Tag.py b/bin/lib/Tag.py
+--- a/bin/lib/Tag.py
++++ b/bin/lib/Tag.py
+@@ -47,7 +47,9 @@
+     # CE content
+     tags.add('dark-web:topic="pornography-child-exploitation"')
+     # add copine-scale tags
+-    taxonomies = Taxonomies()
++    # Without a path, the list is downloaded from GitHub
++    manifest = os.path.join(os.environ['AIL_HOME'], 'files/misp-taxonomies/MANIFEST.json')
++    taxonomies = Taxonomies(manifest_path=manifest)
+     copine_scale = taxonomies.get('copine-scale')
+     if copine_scale:
+         for tag in copine_scale.machinetags():

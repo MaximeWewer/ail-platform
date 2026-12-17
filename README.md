@@ -48,6 +48,7 @@ There is no shell: everything goes through `launcher.py`, which replaces `LAUNCH
 | --- | --- |
 | `gen-config <directory>` | Writes `core.cfg` and `kvrocks.conf`. Its variables are listed in `launcher.py` |
 | `init` | Waits for the databases, updates them, creates the first admin |
+| `watch [--once\|--check] <file>` | Keeps AIL in line with a list of trackers and sources, see [the chart](charts/ail/README.md#watch-list) |
 | `run <group or script>...` | Runs modules. Groups: `importers`, `crawler`, `modules`, `images`, `trackers`, `sync` |
 
 `/config` holds the configuration and can be read-only. `/data` holds everything that AIL writes.
@@ -65,9 +66,12 @@ AIL is fetched at a pinned commit, then [`patches/`](images/ail/patches) is appl
 | `0007-sync-repair-and-tls` | Same: works with current `websockets` and `redis` libraries, and **checks the TLS certificate** of the remote server |
 | `0008-api-tracker-matches` | `GET /api/v1/trackers/matches` lists the alerts, without their content. A `read_only` user can call it, and nothing else |
 | `0009-jwt-login` | Single sign-on with the JWT of a reverse proxy, such as Teleport |
+| `0010-taxonomies-without-internet` | Every page that shows a tagged object downloads a list from GitHub: without Internet access, it hangs then fails. The local copy is used |
+| `0011-passive-ssh-timeout` | The crawler asks a Passive SSH server about each site, without a time limit: two minutes lost per site when it cannot be reached |
 
 Differences with a standard AIL:
 
+- The list of the TLDs is in the image: without it, `Hosts` and `DomClassifier` never start offline.
 - The OCR models are in the image: latin alphabet, Chinese, Japanese, Cyrillic, Arabic, Korean, Devanagari and Thai. `AIL_OCR_THREADS` sets the threads, 2 by default.
 - Domains found in leaks are resolved by the DNS of the container, not by `8.8.8.8`. `AIL_DNS` changes it.
 - Single sign-on is off unless `AIL_JWT_JWKS_URL`, `AIL_JWT_ISSUER`, `AIL_JWT_AUDIENCE` and `AIL_JWT_ROLES` (`ail-admins=admin,analysts=user`) are set on the web server. Accounts are created at the first login and their role follows the token at each request. A local account is never opened this way, and the REST API keeps its own keys.
@@ -86,7 +90,7 @@ images/lacus/update.sh        # move to the last release of Lacus
 
 If the build then reports a mismatch in `images/ail/build/thirdparty.sha256`, a web asset changed upstream: check it before updating the file.
 
-Two workflows, both started by hand: `release images`, then `release charts`. The `appVersion` of a chart is the version of the images.
+Two workflows, both started by hand: `release images`, then `release charts`, which releases both charts by default. The `appVersion` of a chart is the version of the images.
 
 ## Verify
 

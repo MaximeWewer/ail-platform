@@ -222,6 +222,119 @@ def test_lacus():
     print('lacus: ok,', crawlers.get_lacus_url())
 
 
+def test_without_internet():
+    from unittest import mock
+    from lib import Tag
+    with mock.patch('requests.sessions.Session.request', side_effect=AssertionError('AIL calls the Internet')):
+        assert not Tag.is_tags_safe(['copine-scale:level-1'])
+    with mock.patch('urllib.request.urlopen', side_effect=AssertionError('AIL calls the Internet')):
+        from DomainClassifier import domainclassifier
+        extract = object.__new__(domainclassifier.Extract)
+        extract.listtld = []
+        extract._Extract__updatelisttld()
+        assert 'com' in extract.listtld
+    print('tags and TLDs without Internet: ok')
+
+
+def test_tracker_types(apply):
+    """Every type of tracker, on the modules of AIL."""
+    from lib import Tracker
+    from lib.objects import Titles
+    from trackers.Tracker_Regex import Tracker_Regex
+    from trackers.Tracker_Term import Tracker_Term
+    from trackers.Tracker_Typo_Squatting import Tracker_Typo_Squatting
+    from trackers.Tracker_Yara import Tracker_Yara
+
+    config = """
+trackers:
+  - {name: word, type: word, value: Smokeword}
+  - {name: set, type: set, value: [smokeone, smoketwo, smokethree], min: 2}
+  - {name: regex, type: regex, value: 'smoke-\\d+'}
+  - {name: title, type: regex, value: 'smoke-\\d+', objects: [title]}
+  - {name: typo, type: typosquatting, value: example.com}
+  - {name: rule, type: yara, value: 'rule r { strings: $a = "%s" condition: $a }'}
+  - {name: shipped, type: yara_default, value: api-keys/aws_api.yar, tags: [cloud]}
+sources: {telegram: {frequency: 6h, channels: [example]}}
+"""
+    trackers, _ = apply(config % 'smokerule')
+    assert set(trackers) == {'word', 'set', 'regex', 'title', 'typo', 'rule', 'shipped'}
+    assert set(Tracker.Tracker(trackers['shipped']).get_tags()) == {'watch', 'cloud'}
+    item = Item(f'submitted/2026/01/01/{uuid4()}.gz')
+    item.create(b'smokeword smokeone smokethree smoke-42 smokerule')
+    title = Titles.create_title('smoke-42 title')
+    typo = sorted(Tracker.get_tracked_typosquatting_domains('example.com'))[0]
+    for module, obj, message in ((Tracker_Term, item, None), (Tracker_Regex, item, None), (Tracker_Regex, title, None),
+                                 (Tracker_Yara, item, None), (Tracker_Typo_Squatting, item, typo)):
+        module = module() if module is Tracker_Typo_Squatting else module(queue=False)
+        module.obj = obj
+        module.add_message_to_queue = lambda **_: None
+        module.compute(message)
+    found = {name: {obj[0] for obj in Tracker.Tracker(uid).get_objs()} for name, uid in trackers.items()}
+    assert found == {'word': {'item'}, 'set': {'item'}, 'regex': {'item', 'title'}, 'title': {'title'},
+                     'typo': {'item'}, 'rule': {'item'}, 'shipped': set()}, found
+    # A new rule replaces the file, and keeps the matches
+    trackers, _ = apply((config % 'other').replace('Smokeword', 'otherword'))
+    assert Tracker.Tracker(trackers['word']).get_tracked() == 'otherword'
+    rule = Tracker.Tracker(trackers['rule'])
+    assert 'other' in Tracker.get_yara_rule_content(rule.get_tracked()) and rule.get_objs()
+    print('types of trackers: ok')
+
+
+def test_watch():
+    import re
+    import tempfile
+    sys.path.append(os.environ['AIL_HOME'])
+    import watch
+    from lib import Tracker, ail_core, crawlers
+    from lib.objects import SSHKeys
+
+    def ok(regex, found, ignored):
+        assert all(re.search(regex, x) for x in found) and not any(re.search(regex, x) for x in ignored), regex
+
+    ok(watch.domain('example.com'), ['a@Example.com:x', 'https://www.example.com/'], ['myexample.com', 'example.community'])
+    ok(watch.prefix('198.51.100.16/28'), ['198.51.100.16', '198.51.100.31:22'], ['198.51.100.1', '198.51.100.160', '1.198.51.100.16'])
+    ok(watch.prefix('10.8.0.0/21'), ['10.8.7.255'], ['10.8.8.1', '110.8.1.1'])
+    ok(watch.asn(64496), ['AS64496', 'as 64496'], ['AS644960'])
+    ok(watch.brand('Example Corp'), ['example-corp', 'ExampleCorp.'], ['examplecorp.com'])
+
+    def apply(content):
+        with tempfile.NamedTemporaryFile('w', suffix='.yaml') as f:
+            f.write(content)
+            f.flush()
+            watch.main(['--once', f.name])
+        trackers = {Tracker.Tracker(u).get_description(): u for u in watch.managed(Tracker.get_trackers())}
+        sources = {crawlers.CrawlerSchedule(u).get_url(): u for u in watch.managed(crawlers.get_schedulers_uuid())}
+        return trackers, sources
+
+    assert watch.OBJECTS == set(ail_core.get_objects_tracked())
+    manual = Tracker.create_tracker('word', 'smokemanual', ail_users.get_user_org(watch.OWNER), watch.OWNER, 1)
+    first = apply('{searches: {domains: [example.com], texts: [srv-1]}, sources: {sites: ["https://www.example.org/"]}}')
+    assert set(first[0]) == {'domain example.com', 'text srv-1'} and len(first[1]) == 1
+    assert not SSHKeys.is_passive_ssh_enabled() and crawlers.is_onion_filter_enabled(cache=False)
+    second = apply('{searches: {domains: [example.com]}, sources: {telegram: {frequency: 6h, channels: [example]}}}')
+    assert second[0] == {'domain example.com': first[0]['domain example.com']}
+    assert list(second[1]) == ['https://t.me/s/example'] and ail_core.is_valid_uuid_v4(second[1]['https://t.me/s/example'])
+    assert crawlers.CrawlerSchedule(second[1]['https://t.me/s/example']).get_frequency() == '0:0:0:6:0'
+    test_tracker_types(apply)
+    for mistake in ('{searches: {domains: [example.com]}}', '{searches: {domain: [a.com]}, sources: {sites: ["https://a.org/"]}}',
+                    '{searches: {prefixes: [10.0.0.1/24]}, sources: {sites: ["https://a.org/"]}}',
+                    '{trackers: [{name: a, type: yara, value: "rule a {"}], sources: {sites: ["https://a.org/"]}}',
+                    '{trackers: [{name: a, type: word, value: ab, objects: [favicon]}], sources: {sites: ["https://a.org/"]}}'):
+        try:
+            apply(mistake)
+        except SystemExit:
+            continue
+        raise AssertionError(f'accepted: {mistake}')
+    assert manual in Tracker.get_trackers()
+    last = apply('{searches: {domains: [example.com]}, sources: {sites: ["https://www.example.org/"]}}')
+    assert len(last[0]) == 1 and not os.listdir('/data/yara')
+    for uuid in (manual, *last[0].values()):
+        Tracker.Tracker(uuid).delete()
+    for uuid in last[1].values():
+        crawlers.CrawlerSchedule(uuid).delete()
+    print('watch list: ok')
+
+
 def capture(url, expected, user_agent):
     from lib import crawlers
     lacus = crawlers.get_lacus()
@@ -258,6 +371,8 @@ test_tracker_api()
 test_jwt()
 test_images()
 test_html_parser()
+test_without_internet()
+test_watch()
 test_lacus()
 if '--tor' in sys.argv:
     from lib.crawlers import get_default_user_agent

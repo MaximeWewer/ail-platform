@@ -64,4 +64,34 @@ spec:
               {{- include "ail.selectorLabels" $ail | nindent 14 }}
 {{- end }}
 {{- end }}
+{{- with .Values.networkPolicy.allowedDomains }}
+---
+# A NetworkPolicy only knows addresses.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-internet
+  labels:
+    {{- include "ail.labels" $ail | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $ail | nindent 6 }}
+  egress:
+    # Cilium learns the addresses from the DNS answers.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns: [{matchPattern: "*"}]
+    - toFQDNs:
+        {{- range . }}
+        - matchName: {{ . | quote }}
+        {{- end }}
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+{{- end }}
 {{- end }}

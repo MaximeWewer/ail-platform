@@ -16,6 +16,8 @@ commit=$(git -C "$tmp/ail" rev-parse -q --verify "origin/$ref^{commit}" || git -
 version=$(git -C "$tmp/ail" describe --abbrev=0 --tags "$commit")
 git -C "$tmp/ail" checkout -q "$commit"
 
+curl -fsS https://data.iana.org/TLD/tlds-alpha-by-domain.txt -o build/tlds
+
 # Stop here if a patch needs a rework.
 git -C "$tmp/ail" apply --check "$PWD"/patches/*.patch
 

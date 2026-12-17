@@ -1,0 +1,65 @@
+--- a/bin/lib/Tracker.py
++++ b/bin/lib/Tracker.py
+@@ -497,7 +497,7 @@
+         yar_path = self.get_tracked()
+         yara_dir = get_yara_rules_dir()
+         filename = os.path.join(yara_dir, yar_path)
+-        filename = os.path.realpath(filename)
++        filename = os.path.normpath(filename)
+         if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+             return ''
+         if not os.path.isfile(filename):
+@@ -1880,7 +1880,7 @@
+ def is_default_yara_rule(tracked_yara_name):
+     yara_dir = get_yara_rules_dir()
+     filename = os.path.join(yara_dir, tracked_yara_name)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+     try:
+         if tracked_yara_name.split('/')[0] == 'custom-rules':
+             return False
+@@ -1896,7 +1896,7 @@
+ def is_valid_default_yara_rule(yara_rule, verbose=True):
+     yara_dir = get_yara_rules_default_dir()
+     filename = os.path.join(yara_dir, yara_rule)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+     # incorrect filename
+     if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+         if verbose:
+@@ -1987,7 +1987,7 @@
+ def get_yara_rule_file_by_tracker_name(tracked_yara_name):
+     yara_dir = get_yara_rules_dir()
+     filename = os.path.join(yara_dir, tracked_yara_name)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+     if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+         print('error: file transversal')
+         print(yara_dir)
+@@ -1998,7 +1998,7 @@
+ def get_yara_rule_content(yara_rule):
+     yara_dir = get_yara_rules_dir()
+     filename = os.path.join(yara_dir, yara_rule)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+ 
+     # incorrect filename
+     if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+@@ -2014,7 +2014,7 @@
+ def api_get_default_rule_content(default_yara_rule):
+     yara_dir = get_yara_rules_default_dir()
+     filename = os.path.join(yara_dir, default_yara_rule)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+     if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+         return {'status': 'error', 'reason': 'file traversal detected'}, 400
+ 
+@@ -2034,7 +2034,7 @@
+         return {'status': 'error', 'reason': 'Mandatory parameter(s) not provided'}, 400
+     yara_dir = get_yara_rules_dir()
+     filename = os.path.join(yara_dir, rule_name)
+-    filename = os.path.realpath(filename)
++    filename = os.path.normpath(filename)
+     if not os.path.commonprefix([filename, yara_dir]) == yara_dir:
+         return {'status': 'error', 'reason': 'File Path Traversal'}, 400
+     if not os.path.isfile(filename):

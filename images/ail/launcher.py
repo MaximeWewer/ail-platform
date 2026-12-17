@@ -6,6 +6,7 @@ AIL container launcher: what bin/LAUNCH.sh does, without screen nor shell.
     launcher.py gen-config <directory>   write core.cfg and kvrocks.conf
     launcher.py init                     apply the database updates and create the first admin
     launcher.py run <group|script>...    run modules and restart the ones that stop
+    launcher.py watch [--check] <file>   keep AIL in line with a list of searches and sources, see watch.py
 
 Environment of gen-config:
     AIL_SECRET               derive the passwords from this value instead of drawing them: every
@@ -162,7 +163,7 @@ def wait_databases(timeout=120):
 def init():
     sys.path.append(str(AIL_BIN))
     # Kubernetes gives an empty volume, unlike Docker.
-    for name in ('logs', 'temp/import', 'PASTES', 'submitted'):
+    for name in ('logs', 'temp/import', 'PASTES', 'submitted', 'yara'):
         (DATA_DIR / name).mkdir(parents=True, exist_ok=True)
     wait_databases()
     from lib import ail_core, ail_orgs, ail_queues, ail_updates, ail_users
@@ -280,5 +281,8 @@ if __name__ == '__main__':
         init()
     elif command == 'run' and args:
         run(args)
+    elif command == 'watch' and args:
+        import watch
+        watch.main(args)
     else:
         sys.exit(__doc__)

@@ -126,8 +126,29 @@ spec:
             {{- toYaml $spec.resources | nindent 12 }}
           volumeMounts: *mounts
         {{- end }}
+        {{- with .Values.watch }}
+        {{- if .enabled }}
+        - name: watch
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["watch", "/watch/watch.yaml"]
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: watch, mountPath: /watch, readOnly: true}
+        {{- end }}
+        {{- end }}
       volumes:
         {{- include "ail.configVolumes" . | nindent 8 }}
+        {{- if .Values.watch.enabled }}
+        - name: watch
+          configMap: {name: {{ default (printf "%s-watch" $name) .Values.watch.existingConfigMap }}}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

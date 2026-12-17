@@ -1,0 +1,27 @@
+diff --git a/bin/lib/objects/SSHKeys.py b/bin/lib/objects/SSHKeys.py
+--- a/bin/lib/objects/SSHKeys.py
++++ b/bin/lib/objects/SSHKeys.py
+@@ -241,8 +241,8 @@
+ def _get_passive_ssh_result(path):
+     s = get_passive_ssh_session()
+     try:
+-        res = s.get(f'{get_passive_ssh_url()}{path}')
+-    except requests.exceptions.ConnectionError:
++        res = s.get(f'{get_passive_ssh_url()}{path}', timeout=10)
++    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+         return None, 503
+     if res.status_code != 200:
+         # TODO LOG
+@@ -333,7 +333,11 @@
+     if not url:
+         return {"status": "error", "reason": "Invalid passive SSH URL"}, 400
+     s = get_passive_ssh_session()
+-    res = s.get(f'{url}/host/ssh/github.com')
++    try:
++        res = s.get(f'{url}/host/ssh/github.com', timeout=10)
++    except requests.exceptions.RequestException as e:
++        set_passive_ssh_test(type(e).__name__, is_error=True)
++        return None, 200
+     if res.status_code != 200:
+         print(f" PassiveSSH requests error: {res.status_code}, {res.text}")
+         set_passive_ssh_test(f"{res.status_code}: {res.text}", is_error=True)

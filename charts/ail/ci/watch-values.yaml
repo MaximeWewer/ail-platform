@@ -1,0 +1,31 @@
+secret: {existingSecret: ail-secrets}
+networkPolicy: {allowedDomains: [onion.ail-project.org]}
+watch:
+  enabled: true
+  list:
+    searches:
+      domains: [example.com]
+      prefixes: [192.0.2.0/24, 198.51.100.16/28]
+      asns: [64496]
+      brands: [Example Corp]
+      texts: [srv-backup-01]
+    trackers:
+      - {name: product, type: word, value: exampleproduct}
+      - {name: stolen access, type: set, value: [vpn, password, example], min: 2}
+      - {name: lookalikes, type: regex, value: '(?i)\bexamp[l1]e-[a-z]+\.com\b', objects: [title, item]}
+      - {name: typosquatting, type: typosquatting, value: example.com}
+      - {name: AWS keys, type: yara_default, value: api-keys/aws_api.yar, tags: [cloud]}
+      - name: internal document
+        type: yara
+        objects: {decoded: {mimetypes: [text/plain]}, item: {}}
+        value: |
+          rule internal_document {
+            strings: $a = "EXAMPLE CORP INTERNAL" nocase
+            condition: $a
+          }
+    sources:
+      sites:
+        - https://www.example.org/
+        - {url: https://www.example.net/news, frequency: 6h, depth: 1}
+      telegram: {frequency: 6h, channels: [example]}
+    options: {onionFilter: true, passiveSsh: false, tag: example}

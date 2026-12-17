@@ -65,6 +65,12 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 RUN sed -i "s/find_library('zbar')/'libzbar.so.0'/" /opt/site-packages/pyzbar/zbar_library.py && \
     grep -q "'libzbar.so.0'" /opt/site-packages/pyzbar/zbar_library.py
 
+# DomainClassifier downloads the list of the TLDs at its first start, and stops without it.
+COPY ail/build/tlds /opt/site-packages/DomainClassifier/data/tlds
+RUN sed -i 's|cachedir = os.path.join(userdir, ".DomainClassifier")|cachedir = os.path.join(os.path.dirname(__file__), "data")|' \
+        /opt/site-packages/DomainClassifier/domainclassifier.py && \
+    grep -q 'os.path.dirname(__file__), "data"' /opt/site-packages/DomainClassifier/domainclassifier.py
+
 # OCR models, so that nothing is downloaded at run time. The default one, for
 # the latin alphabet, chinese and japanese, is part of the package.
 COPY ail/build/ocr_models.py /build/
@@ -118,7 +124,7 @@ RUN apt-get install -y --no-install-recommends graphviz
 
 WORKDIR /opt/ail
 COPY --from=source /opt/ail ./
-COPY ail/launcher.py ./
+COPY ail/launcher.py ail/watch.py ./
 COPY ail/build/docker_config.py /build/
 COPY --from=web-assets /ail/var/www/static/ ./var/www/static/
 
@@ -133,6 +139,8 @@ RUN echo "${AIL_VERSION}" > update/current_version && \
     ln -s /data/logs logs && \
     ln -s /data/temp temp && \
     ln -s /data/submitted var/www/submitted && \
+    rm -r bin/trackers/yara/custom-rules && \
+    ln -s /data/yara bin/trackers/yara/custom-rules && \
     mkdir /data-skel /config-skel && \
     find . -name '*.sh' -delete
 
@@ -160,6 +168,7 @@ ENV AIL_HOME=/opt/ail \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MAGIC=/usr/lib/file/magic.mgc \
+    TLDEXTRACT_DEFAULT_FETCH_TIMEOUT=2 \
     HOME=/tmp
 
 COPY --from=python-deps --chown=0:0 /rootfs/ /

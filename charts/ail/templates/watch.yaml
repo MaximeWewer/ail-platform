@@ -1,0 +1,13 @@
+{{- with .Values.watch }}
+{{- if and .enabled (not .existingConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ail.fullname" $ }}-watch
+  labels:
+    {{- include "ail.labels" (dict "root" $ "component" "ail") | nindent 4 }}
+data:
+  watch.yaml: |
+    {{- required "watch.list is empty: set it, or watch.existingConfigMap" .list | toYaml | nindent 4 }}
+{{- end }}
+{{- end }}

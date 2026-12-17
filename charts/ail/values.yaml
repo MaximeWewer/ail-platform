@@ -135,6 +135,19 @@ meilisearch:
     requests: {cpu: 250m, memory: 1Gi}
     limits: {memory: 8Gi}
 
+# What AIL searches and where it looks, kept in Git. A container adds, changes and removes what differs,
+# about a minute after a change, without a restart. What is created in the interface is never touched
+watch:
+  enabled: false
+  # -- ConfigMap with the key `watch.yaml`, managed outside of the chart. Wins over `list`
+  existingConfigMap: ""
+  # -- The list, see [Watch list](#watch-list)
+  # @default -- `{}`
+  list: {}
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
 ingress:
   enabled: false
   className: ""
@@ -150,6 +163,8 @@ networkPolicy:
   ingressFrom: []
   # -- Egress rules added to AIL: ZMQ feed, remote AIL, MISP, mail server
   extraEgress: []
+  # -- Internet names that AIL may reach over HTTPS, see [Internet access](#internet-access). Needs Cilium
+  allowedDomains: []
 
 serviceAccount:
   create: true
