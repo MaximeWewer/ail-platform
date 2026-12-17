@@ -8,7 +8,8 @@ on:
         description: "Chart to release"
         required: true
         type: choice
-        options: [ail, lacus]
+        default: all
+        options: [all, ail, lacus]
       force_version:
         description: "Override version (format YYYY.M.X, no leading v). Empty = auto-increment."
         required: false
@@ -17,16 +18,27 @@ on:
 permissions:
   contents: read
 
+# Each release commits to main: one at a time.
+concurrency:
+  group: release-charts
+  cancel-in-progress: false
+
 jobs:
   release:
+    name: release ${{ matrix.chart }}
     runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        chart: ${{ fromJSON(inputs.chart == 'all' && '["ail", "lacus"]' || format('["{0}"]', inputs.chart)) }}
     permissions:
       contents: write # commit the released version back to main
       packages: write # push the chart to GHCR
 
     env:
-      CHART_DIR: charts/${{ inputs.chart }}
-      CHART_NAME: ${{ inputs.chart }}
+      CHART_DIR: charts/${{ matrix.chart }}
+      CHART_NAME: ${{ matrix.chart }}
 
     steps:
       - name: Checkout
@@ -140,4 +152,12 @@ jobs:
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "chore(release): chart ${CHART_NAME} ${VERSION}"
-          git push origin HEAD:main
+          # The chart is published: do not fail because main moved meanwhile.
+          for _ in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                pull --rebase origin main
+          done
+          echo "::error::${CHART_NAME} ${VERSION} is published, but Chart.yaml is not updated on main"
+          exit 1
