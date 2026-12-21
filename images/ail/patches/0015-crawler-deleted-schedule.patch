@@ -20,16 +20,39 @@ diff --git a/bin/lib/crawlers.py b/bin/lib/crawlers.py
              meta = schedule.get_meta()
              task_uuid = create_task(meta['url'], depth=meta['depth'], har=meta['har'], screenshot=meta['screenshot'],
                                      javascript=meta['javascript'],
+@@ -3641,6 +3644,9 @@
+         return None
+     task_uuid, priority = task_uuid[0]
+     task = CrawlerTask(task_uuid)
++    if not task.get_domain():  # deleted with its schedule
++        task.delete()
++        return None
+     return task, priority
+ 
+ # PRIORITY:  discovery = 0/10, feeder = 10, manual = 50, auto = 40, test = 100
 diff --git a/bin/crawlers/Crawler.py b/bin/crawlers/Crawler.py
 --- a/bin/crawlers/Crawler.py
 +++ b/bin/crawlers/Crawler.py
-@@ -200,6 +200,9 @@
- 
+@@ -201,6 +201,12 @@
          # Get CrawlerCapture Object
          capture = crawlers.get_crawler_capture()
-+        if capture and not capture.get_task():  # its schedule was deleted during the capture
-+            capture.delete()
-+            return None
          if capture:
++            task = capture.get_task()
++            if not task or not task.get_domain():  # deleted with its schedule during the capture
++                if task:
++                    task.delete()
++                capture.delete()
++                return None
              try:
                  status = self.lacus.get_capture_status(capture.uuid)
+                 print(status)
+@@ -287,6 +293,9 @@
+         # }
+ 
+         url = task.get_url()
++        if not url:  # deleted with its schedule
++            task.delete()
++            return None
+         force = priority != 0
+         # TODO timeout
+ 

@@ -347,13 +347,21 @@ def test_schedules():
     crawlers.r_crawler.zadd('scheduler:queue', {'smoke-deleted': 1})
     scheduler.process_queue()
     assert crawlers.r_crawler.zscore('scheduler:queue', 'smoke-deleted') is None
-    # Same for a capture whose task was deleted with its schedule: the running crawler has to drop it
-    crawlers.r_crawler.zadd('crawler:captures', {'smoke-orphan': 1})
-    crawlers.r_cache.zadd('crawler:captures', {'smoke-orphan': 0})
+    # Same for its task, deleted before, during and after the capture: the running crawler has to drop it
+    db, cache = crawlers.r_crawler, crawlers.r_cache
+    db.hset('crawler:task:smoke-no-url', 'domain', 'example.org')
+    db.zadd('crawler:queue', {'smoke-no-task': 1000, 'smoke-no-url': 999})
+    db.hset('crawler:task:smoke-empty', 'capture', 'smoke-late')
+    db.hset('crawler:captures:tasks', 'smoke-late', 'smoke-empty')
+    for name in ('smoke-orphan', 'smoke-late'):
+        db.zadd('crawler:captures', {name: 1})
+        cache.zadd('crawler:captures', {name: 0})
 
-    def orphan_is_gone():
-        assert crawlers.r_crawler.zscore('crawler:captures', 'smoke-orphan') is None
-    retry(orphan_is_gone, 60)
+    def all_dropped():
+        left = [x for key in ('crawler:queue', 'crawler:captures') for x in db.zrange(key, 0, -1) if x.startswith('smoke-')]
+        left += db.keys('crawler:task:smoke-*')
+        assert not left, left
+    retry(all_dropped, 90)
     print('schedules: ok')
 
 
