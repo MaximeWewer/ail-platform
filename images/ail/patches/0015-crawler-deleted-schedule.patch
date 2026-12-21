@@ -1,0 +1,22 @@
+diff --git a/bin/lib/crawlers.py b/bin/lib/crawlers.py
+--- a/bin/lib/crawlers.py
++++ b/bin/lib/crawlers.py
+@@ -2230,6 +2230,8 @@
+ 
+             time_next_run = 0.0
+             frequency = schedule.get_frequency()  # optional or later -> cron
++            if not frequency:  # deleted since the list was read
++                continue
+             if frequency == 'hourly':
+                 time_next_run = (datetime.now() + timedelta(hours=1)).timestamp()
+             elif frequency == 'daily':
+@@ -2270,7 +2272,8 @@
+             schedule_uuid, next_run = raw_schedule
+             schedule = CrawlerSchedule(schedule_uuid)
+             if not schedule.exists():
+-                return None
++                r_crawler.zrem('scheduler:queue', schedule_uuid)
++                continue
+             meta = schedule.get_meta()
+             task_uuid = create_task(meta['url'], depth=meta['depth'], har=meta['har'], screenshot=meta['screenshot'],
+                                     javascript=meta['javascript'],
