@@ -23,7 +23,9 @@ echo "<title>DDoS-Guard</title><script>setTimeout(()=>location='ok.html',5000)</
 echo "<title>Forum</title><script>if(document.cookie.includes('b=1'))location='ok.html'</script><button onclick=\"document.cookie='b=1';location='ok.html'\">Verify Humanity</button>$filler" > "$work/button.html"
 echo "<title>Forum | Verify Humanity</title><script>if(document.cookie.includes('a=1'))location='ok.html'</script><altcha-widget><input type=checkbox onclick=\"document.cookie='a=1';setTimeout(()=>location='ok.html',500)\"></altcha-widget>$filler" > "$work/altcha.html"
 echo "<title>Forum - Login</title><input type=password><altcha-widget><input type=checkbox></altcha-widget>$filler" > "$work/form.html"
+printf '#!/bin/sh\nsleep 8\nexec /usr/bin/chromium "$@"\n' > "$work/slow"
 chmod -R a+rX "$work"
+chmod 755 "$work/slow"
 
 docker network create --internal "$name" >/dev/null
 docker run -d --name "$name-site" --network "$name" -v "$work:/www:ro" "$site" \
@@ -51,6 +53,10 @@ expect "$(sed -n 2p "$work/7")" '"status": "ok", "clicks": 0.*Login'
 expect "$(cat "$work/1")" '"status": "ok".*after browser'
 expect "$(sed -n 1p "$work/2")" '"status": "challenge"'
 expect "$(sed -n 2p "$work/2")" '"status": "blocked"'
+
+# A browser that starts slowly.
+expect "$(docker run --rm --network "$name" --user 65532:65532 --tmpfs /tmp:mode=1777,nosuid,nodev -v "$work:/www:ro" \
+    -e BROWSER=/www/slow "$image" --direct --timeout 30 "$url/ok.html")" '"status": "ok".*after browser'
 
 # A proxy that does not answer must never lead to a direct request.
 before=$(docker logs "$name-site" 2>&1 | grep -c GET)

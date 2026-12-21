@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 
 import nodriver
 from nodriver import cdp
+from nodriver.core.browser import HTTPApi
 
 CHALLENGE = re.compile(r'<title>\s*Just a moment|_cf_chl_opt', re.I)
 # Pages that let the browser in by themselves: DDoS-Guard, Anubis and the like.
@@ -207,6 +208,23 @@ def profile(url, proxy, directory):
     return contextlib.nullcontext(path)
 
 
+class PatientApi(HTTPApi):
+    """nodriver gives the browser 3 seconds to start: not enough for the first one in a sandbox such as gVisor."""
+
+    async def get(self, endpoint):
+        end = time.monotonic() + 30
+        while True:
+            try:
+                return await super().get(endpoint)
+            except OSError:
+                if time.monotonic() > end:
+                    raise
+                await asyncio.sleep(0.5)
+
+
+nodriver.core.browser.HTTPApi = PatientApi
+
+
 async def loaded(tab, timeout=25):
     """Wait for the end of the page: through Tor, it can arrive slowly."""
     end = time.monotonic() + timeout
@@ -231,12 +249,13 @@ async def capture(url, proxy, timeout, profiles=None, click=None, account=None):
         browser = await nodriver.start(
             headless=False, sandbox=False, user_data_dir=directory, browser_args=browser_args(proxy, url),
             browser_executable_path=os.environ.get('BROWSER') or None)
+        end = time.monotonic() + timeout  # the start of the browser does not count
         try:
             if account:
                 await account.restore(await browser.get('about:blank'))
             tab = await browser.get(url)
             html, address = '', ''
-            while time.monotonic() - start < timeout:
+            while time.monotonic() < end:
                 await asyncio.sleep(3)
                 try:
                     html, address = await read(tab)
