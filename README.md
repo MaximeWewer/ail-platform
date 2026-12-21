@@ -72,6 +72,7 @@ AIL is fetched at a pinned commit, then [`patches/`](images/ail/patches) is appl
 | `0013-track-forum-posts` | The trackers never look at the posts of the forums |
 | `0014-api-forum-announcements` | `GET /api/v1/forums/announcements` lists the first post of the new threads, with the personal data masked: who claims to have leaked what |
 | `0015-crawler-deleted-schedule` | A schedule deleted while the crawler works on it stops the crawler, or stays in the queue and blocks the next ones |
+| `0016-search-new-chat-protocol` | The search refuses the chats of a protocol that was not there when the interface started: `Unknow index: ctelegram` |
 
 Differences with a standard AIL:
 

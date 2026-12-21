@@ -1,0 +1,23 @@
+--- a/bin/lib/search_engine.py
++++ b/bin/lib/search_engine.py
+@@ -259,7 +259,8 @@
+ 
+ INDEX_NAMES = load_indexes_names()
+ def get_indexes_names():
+-    return INDEX_NAMES
++    # The first message of a protocol can come after the start of this process
++    return sorted({*INDEX_NAMES, *load_messages_indexes()})
+ 
+ 
+ def index_all():
+@@ -1082,8 +1083,9 @@
+ #### API ####
+ 
+ def api_check_indexes(indexes):
++    names = get_indexes_names()
+     for index in indexes:
+-        if index not in INDEX_NAMES:
++        if index not in names:
+             return {"status": "error", "reason": f"Unknow index: {index}"}, 404
+     return None, 200
+ 
