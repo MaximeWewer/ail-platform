@@ -4,7 +4,7 @@
     launcher.py forums --once <file>    read each of them once
 
 AIL has the pages and the importer of this view, but its public code has no crawler for them. This one reads the
-pages that anybody can see: no account, no attachment, no image. MyBB only.
+pages that anybody can see: no account, no attachment, no image. MyBB, and the software of the last BreachForums.
 
 A section lists its threads with the date of their last post. A new thread is read from its first page, a thread
 with new posts from its last one, the others are left alone. The first post starts with the title of its thread,
@@ -28,7 +28,7 @@ import yaml
 from bs4 import BeautifulSoup, Comment
 
 KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', 'utcOffset', 'maxThreads', 'pause',
-        'click'}
+        'click', 'engine'}
 CAPTURE_TIMEOUT = 180
 RETRY = 3600  # seconds, after a forum that did not answer
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
@@ -43,7 +43,7 @@ def parse_forum(item):
     if set(item) - KEYS:
         raise ValueError(f'unknown key {", ".join(sorted(set(item) - KEYS))}')
     forum = {'frequency': '6h', 'via': 'lacus', 'direct': False, 'dateFormat': '%m-%d-%Y, %I:%M %p', 'utcOffset': 0,
-             'maxThreads': 30, 'pause': 20, 'click': '', **item}
+             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', **item}
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', str(forum.get('name'))):
         raise ValueError('name: lower case letters, digits and hyphens')
     parts = urllib.parse.urlsplit(str(forum.get('url')))
@@ -58,6 +58,8 @@ def parse_forum(item):
     if not hours:
         raise ValueError('frequency: a number of hours, such as 6h')
     forum['hours'] = int(hours[1])
+    if forum['engine'] not in ENGINES:
+        raise ValueError(f'engine is one of {", ".join(ENGINES)}')
     if forum['via'] not in ('lacus', 'browser'):
         raise ValueError('via is lacus or browser')
     if not isinstance(forum['direct'], bool) or (forum['direct'] and forum['via'] != 'browser'):
@@ -179,6 +181,71 @@ def parse_thread(page, forum):
     return posts
 
 
+def mybb_last_page(thread, forum):
+    return f'{thread["url"]}{"&" if "?" in thread["url"] else "?"}page=last', ''
+
+
+# # # # PAGES OF BREACHFORUMS # # # #
+
+def iso_date(element):
+    try:
+        return int(datetime.datetime.fromisoformat(element['datetime']).timestamp()) if element else None
+    except (KeyError, ValueError):
+        return None
+
+
+def parse_breachforums_section(page, url, _):
+    soup = BeautifulSoup(page, 'lxml')
+    threads = []
+    for row in soup.find_all('li'):
+        link = row.select_one('h3 a[href^="/threads/"]')
+        if not link or not text_of(link):
+            continue
+        dates = [date for date in map(iso_date, row.find_all('time')) if date]
+        # /threads/<words of the title>-<identifier>
+        threads.append({'id': link['href'].partition('?')[0].rsplit('-', 1)[-1].rsplit('/', 1)[-1], 'title': text_of(link),
+                        'url': clean_url(url, link['href']), 'last': max(dates, default=None)})
+    slug = urllib.parse.urlsplit(url).path.rstrip('/').rsplit('/', 1)[-1]
+    return {'id': slug, 'name': text_of(soup.h1) or slug, 'threads': threads}
+
+
+def parse_breachforums_thread(page, _):
+    posts = []
+    for post in BeautifulSoup(page, 'lxml').select('article[id^="post-"]'):
+        number = post.find('a', href=re.compile(r'#post-[\w-]+$'), string=re.compile(r'^\s*#\d+\s*$'))
+        body = number.parent.find_next_sibling('div') if number else None
+        author = next((a for a in post.select('a[href^="/u/"]') if text_of(a)), None)
+        text, links = element_text(body) if body else ('', [])
+        if 'This thread hides its content until you reply' in text:
+            text, links = '', []  # the title of the thread is still imported
+        posts.append({'id': post['id'][5:], 'timestamp': iso_date(number.parent.find('time') if number else None),
+                      'text': text, 'links': links, 'author': text_of(author.find(class_='truncate') or author) if author else '',
+                      'author_id': author['href'].rsplit('/', 1)[-1] if author else '0'})
+    return posts
+
+
+def breachforums_last_page(thread, forum):
+    page, error = fetch(forum, thread['url'])
+    path = re.escape(urllib.parse.urlsplit(thread['url']).path)
+    numbers = [int(n) for n in re.findall(rf'href="[^"]*{path}\?page=(\d+)', page)]
+    return (f'{thread["url"]}?page={max(numbers)}' if numbers else page), error
+
+
+# Threads of a section, posts of a page, and last page of a thread: its address, or the page itself
+ENGINES = {'mybb': (parse_section, parse_thread, mybb_last_page),
+           'breachforums': (parse_breachforums_section, parse_breachforums_thread, breachforums_last_page)}
+
+
+def read_thread(forum, thread, is_new):
+    if is_new:
+        page, error = fetch(forum, thread['url'])
+    else:
+        page, error = ENGINES[forum['engine']][2](thread, forum)
+        if page.startswith('http'):
+            page, error = fetch(forum, page)
+    return (ENGINES[forum['engine']][1](page, forum) if page else []), error
+
+
 def to_feeder(forum, section, thread, posts):
     """What the importer of AIL expects, see importer/feeders/Forum_Extractor.py."""
     section_id = section['id']
@@ -189,7 +256,7 @@ def to_feeder(forum, section, thread, posts):
         'author': {'author_id': post['author_id'], 'author_username': post['author']} if post['author'] else None,
         'content': {'text': post['text'], 'urls': post['links']}} for post in posts]
     return {'source': 'ail_feeder_forum_extractor', 'meta': {
-        'status': 'success', 'forum_type': 'mybb', 'forum_id': forum['name'], 'page_type': 'thread_page',
+        'status': 'success', 'forum_type': forum['engine'], 'forum_id': forum['name'], 'page_type': 'thread_page',
         'url': thread['url'], 'timestamp': int(time.time()),
         'extracted': {
             'forum_hierarchy': hierarchy,
@@ -233,10 +300,13 @@ def fetch(forum, url):
     try:
         if forum['via'] == 'lacus':
             return from_lacus(url)
-        page, error = from_browser(url, False, forum['click'])
-        if not page and forum['direct']:
-            log(f'{forum["name"]}: {error} through the proxy, trying without it')
-            page, error = from_browser(url, True, forum['click'])
+        if not forum.get('refused'):
+            page, error = from_browser(url, False, forum['click'])
+            if page or not forum['direct']:
+                return page, error
+            log(f'{forum["name"]}: {error} through the proxy, going on without it')
+        page, error = from_browser(url, True, forum['click'])
+        forum['refused'] = bool(page)  # until the next visit
         return page, error
     except Exception as e:
         return '', f'{type(e).__name__}: {e}'
@@ -283,7 +353,7 @@ def queue(result):
 def declare(forum):
     """Create the forum in AIL, or bring its name and address up to date."""
     from lib.objects.Forums import Forum
-    Forum(forum['name']).create('mybb', name=forum['name'], url=forum['url'])
+    Forum(forum['name']).create(forum['engine'], name=forum['name'], url=forum['url'])
 
 
 def known_post(forum, post):
@@ -302,7 +372,7 @@ def visit(forum, state):
     for path in forum['sections']:
         url = urllib.parse.urljoin(forum['url'], path)
         page, error = fetch(forum, url)
-        section = parse_section(page, url, forum) if page else None
+        section = ENGINES[forum['engine']][0](page, url, forum) if page else None
         if not section or not section['id'] or not section['threads']:
             log(f'{forum["name"]}: {path}: {error or "no thread, a member page?"}')
             continue
@@ -320,9 +390,7 @@ def visit(forum, state):
     todo.sort(key=lambda t: t[2]['last'] or 0, reverse=True)
     found = 0
     for is_new, section, thread in todo[:forum['maxThreads']]:
-        url = thread['url'] if is_new else f'{thread["url"]}{"&" if "?" in thread["url"] else "?"}page=last'
-        page, error = fetch(forum, url)
-        posts = parse_thread(page, forum) if page else []
+        posts, error = read_thread(forum, thread, is_new)
         if not posts:
             log(f'{forum["name"]}: thread {thread["id"]}: {error or "no post"}')
             pause(forum)

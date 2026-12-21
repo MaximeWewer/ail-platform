@@ -143,19 +143,20 @@ What was applied, or refused: `kubectl -n ail logs ail-0 -c watch`.
 
 ## Forums
 
-AIL has a **Forums** page, but its public code has no crawler for it. With `forums.enabled: true`, a container reads the forums of `watch.list.forums` and fills it: sections, threads, posts and authors. The trackers then search every post. Only [MyBB](https://mybb.com) forums, and only **what anybody can read**: no account, no image, no attachment.
+AIL has a **Forums** page, but its public code has no crawler for it. With `forums.enabled: true`, a container reads the forums of `watch.list.forums` and fills it: sections, threads, posts and authors. The trackers then search every post. Only **what anybody can read**: no account, no image, no attachment.
 
 | Key | Content |
 | --- | --- |
 | `name` | Identifier in AIL: lower case letters, digits and hyphens. Changing it starts a new forum |
-| `url`, `sections` | Home page, ending with `/`, and the pages that list the threads, such as `Forum-Databases` |
+| `engine` | Software of the forum: `mybb` (default), or `breachforums` for the one of the last BreachForums |
+| `url`, `sections` | Home page, ending with `/`, and the pages that list the threads, such as `Forum-Databases`, or `forums/databases` with `breachforums` |
 | `frequency` | Hours between two visits, `6h` by default |
 | `maxThreads`, `pause` | Threads read at each visit (30), the most recent first, and average seconds between two pages (20) |
 | `dateFormat` | Dates of the forum, `%m-%d-%Y, %I:%M %p` by default. A post without a readable date is not imported, and the log says so |
 | `utcOffset` | Hours between the clock of the forum and UTC, 0 by default. The bottom of the page often shows the time |
 | `via` | `lacus` (default), or `browser` for a forum that checks its visitors: needs `browser.enabled` in the chart `lacus` |
 | `click` | With `via: browser`, exact text of a button to press before the site opens, such as `Enter` |
-| `direct` | With `via: browser`, try **without the proxy** when the proxy fails. Also needs `browser.allowDirect` |
+| `direct` | With `via: browser`, go **without the proxy** when it fails, until the end of the visit. Also needs `browser.allowDirect` |
 
 - A new thread is read from its first page, then only its last page when it has new posts: a long thread is not complete.
 - To search only the posts, use `objects: [post]` in a tracker.

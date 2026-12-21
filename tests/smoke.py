@@ -409,6 +409,49 @@ def test_forums():
     retry(found, 90)
     for tracker in (uuid, titled):
         Tracker.Tracker(tracker).delete()
+
+    # The other software: same chain, other pages
+    other = forums.parse_forum({'name': f'{name}-bf', 'url': 'https://forum.example.org/', 'sections': ['forums/leaks'],
+                                'engine': 'breachforums', 'via': 'browser', 'direct': True, 'pause': 0})
+    identifiers = [str(uuid4()), str(uuid4())]
+
+    def row(last):
+        return f"""<h1>Leaks</h1><ul><li><h3><span>Reply to view</span><a href="/threads/some-title-x1y2">Smoketitle</a></h3>
+          <time datetime="2026-12-20T10:00:00.000Z">1h ago</time><time datetime="{last}">4h ago</time></li><li>menu</li></ul>"""
+
+    def article(number):
+        return f"""<article id="post-{identifiers[number - 1]}"><a href="/u/bob"><span class="truncate">Bob</span><span>VIP</span></a>
+          <time datetime="2020-01-01T00:00:00.000Z">joined</time><div><div><time datetime="2026-12-20T10:00:0{number}.000Z">1h</time>
+          <a href="/threads/some-title-x1y2#post-{identifiers[number - 1]}">#{number}</a></div><div>smokebody{number}</div></div></article>"""
+
+    hidden = '<p>Reply to view</p><p>This thread hides its content until you reply</p>'
+    pages = {'forums/leaks': row('2026-12-20T10:00:01.000Z'),
+             'threads/some-title-x1y2': article(1).replace('smokebody1', hidden)}
+    asked = []
+
+    def browser(url, direct, _):
+        asked.append((url.removeprefix(config['url']), direct))
+        return (pages.get(asked[-1][0], ''), '') if direct else ('', 'challenge')
+
+    with mock.patch.object(forums, 'from_browser', browser):
+        assert forums.visit(other, state) == 1
+        assert asked == [('forums/leaks', False), ('forums/leaks', True), ('threads/some-title-x1y2', True)], asked
+
+        def imported_too():
+            assert Forum(other['name']).exists_post(identifiers[0]), 'post not imported'
+
+        retry(imported_too, 60)
+        gid = Forum(other['name']).get_post_global_id(identifiers[0])
+        first_post = ail_objects.get_obj_from_global_id(gid if gid.startswith('post:') else f'post::{gid}')
+        assert first_post.get_content().strip() == 'Smoketitle', first_post.get_content()
+        pages['forums/leaks'] = row('2026-12-20T10:00:02.000Z')
+        pages['threads/some-title-x1y2'] = article(1) + '<a href="/threads/some-title-x1y2?page=2">2</a>'
+        pages['threads/some-title-x1y2?page=2'] = article(2)
+        assert forums.visit(other, state) == 1 and asked[-1] == ('threads/some-title-x1y2?page=2', True)
+        assert forums.visit(other, state) == 0
+    posted, = forums.parse_breachforums_thread(article(2), other)
+    assert posted == {'id': identifiers[1], 'timestamp': 1797760802, 'text': 'smokebody2', 'links': [], 'author': 'Bob',
+                      'author_id': 'bob'}, posted
     print('forums: ok')
 
 
