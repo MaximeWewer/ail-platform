@@ -118,16 +118,19 @@ def read_date(element, forum):
         inside = parent and element in parent.parents
         text += ' ' + (parent['title'] if inside and re.search(r'\d', parent['title']) else node)
     text = re.sub(r'\s+', ' ', text).replace(' ,', ',')
-    found = date_pattern(forum['dateFormat']).search(text)
-    if not found:
-        return None
-    # The spaces of the page are not always the ones of the format.
-    value = re.sub(r'\s+', '', found[0])
-    try:
-        date = datetime.datetime.strptime(value, re.sub(r'\s+', '', forum['dateFormat']))
-    except ValueError:
-        return None
-    return int(date.replace(tzinfo=datetime.UTC).timestamp() - forum['utcOffset'] * 3600)
+    # Some themes give no hour for the old dates: midnight, then
+    day = re.split(r'\W*%[HI]', forum['dateFormat'])[0]
+    for date_format in (forum['dateFormat'], day):
+        found = date_pattern(date_format).search(text) if date_format else None
+        if not found:
+            continue
+        try:
+            # The spaces of the page are not always the ones of the format.
+            date = datetime.datetime.strptime(re.sub(r'\s+', '', found[0]), re.sub(r'\s+', '', date_format))
+        except ValueError:
+            continue
+        return int(date.replace(tzinfo=datetime.UTC).timestamp() - forum['utcOffset'] * 3600)
+    return None
 
 
 def clean_url(base, href):
@@ -149,6 +152,10 @@ def parse_section(page, url, forum):
             continue
         threads.append({'id': subject['id'][4:], 'title': text_of(link), 'url': clean_url(url, link['href']),
                         'last': read_date(row.find(class_='lastpost') if row else None, forum)})
+    for link in soup.select('.tl-row a.tl-title[href]'):  # a theme without the identifiers: the address is the only one
+        thread = clean_url(url, link['href'])
+        threads.append({'id': re.sub(r'\W+', '-', thread.rsplit('/', 1)[-1]).strip('-'), 'title': text_of(link), 'url': thread,
+                        'last': read_date(link.find_parent(class_='tl-row').find(class_='lp-date'), forum)})
     title = text_of(soup.title)
     name = re.split(r'\s+[|]\s+', title)[0]
     return {'id': fid[1] if fid else None, 'name': name, 'threads': threads}

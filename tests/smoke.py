@@ -469,6 +469,13 @@ def test_forums():
     assert forums.parse_thread(first, forum)[0]['timestamp'] == 1797721740
     assert forums.parse_thread(first, forum)[0]['author_id'] == '9'
 
+    # A theme of MyBB without the identifiers of the threads, nor the hour of the old dates
+    themed, = forums.parse_section("""<title>Example - Leaks</title><a href="forumdisplay.php?fid=7">x</a><div class="tl-row">
+        <a href="Thread-Some-Title?action=newpost"></a><a class="tl-title" href="Thread-Some-Title">Some title</a>
+        <div class="tl-last"><span class="lp-date">20-12-26</span></div></div>""", 'https://forum.example.org/Forum-Leaks', forum)['threads']
+    assert themed == {'id': 'Thread-Some-Title', 'title': 'Some title', 'url': 'https://forum.example.org/Thread-Some-Title',
+                      'last': 1797705000}, themed
+
     def found():
         for tracker in (uuid, titled):
             assert 'post' in {o[0] for o in Tracker.Tracker(tracker).get_objs()}, 'the trackers do not see the posts'
