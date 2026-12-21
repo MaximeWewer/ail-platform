@@ -378,7 +378,7 @@ def test_forums():
     forum = forums.parse_forum(config)
     for change in ({'url': 'https://forum.example.org'}, {'sections': []}, {'sections': ['https://other.org/a']},
                    {'direct': True}, {'click': 'Enter'}, {'account': 'a'},
-                   {'account': 'a', 'via': 'browser', 'direct': True}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 3},
+                   {'account': 'a', 'via': 'browser', 'direct': True}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 0},
                    {'name': 'A b'}, {'frequency': 'daily'}, {'maxThreads': 0}):
         try:
             forums.parse_forum({**config, **change})
@@ -399,7 +399,7 @@ def test_forums():
     first = post(1, '<span title="20-12-26">Yesterday</span>, 04:39 AM',
                  'smokepost<br>second <a href="https://leak.example.net/x">here</a>')
     second = post(2, '21-12-26, 05:18 PM', 'smokereply')
-    pages = {'Forum-Leaks': listing('20-12-26, 04:39 AM'), 'Forum-Members': '<title>Login</title>', 'Thread-One': first}
+    pages = {'Forum-Leaks': listing('20-12-26, 04:39 AM'), 'Forum-Leaks?page=2': '<title>Leaks</title>', 'Forum-Members': '<title>Login</title>', 'Thread-One': first}
     asked = []
 
     def fetch(_, url):
@@ -420,6 +420,44 @@ def test_forums():
         assert forums.visit(forum, state) == 0 and asked[-1] == 'Forum-Members', 'thread without a new post read again'
         pages['Forum-Leaks'], pages['Thread-One?page=last'] = listing('21-12-26, 05:18 PM'), first + second
         assert forums.visit(forum, state) == 1 and asked[-1] == 'Thread-One?page=last'
+        # The next pages are read until the point where the last visit stopped, whatever is pinned at the top of the
+        # first one, and what exceeds maxThreads waits for the next visit, even once it is no longer on the page
+        def some(*threads):
+            return ''.join(listing(f'22-12-26, {hour} AM' if hour else '01-01-20, 01:00 AM').replace('tid_41', f'tid_{n}')
+                           .replace('Thread-One', f'Thread-{n}') for n, hour in threads)
+
+        busy = {**forum, 'sections': ['Forum-Leaks'], 'maxThreads': 2}
+        kept = dict(pages)
+        pages.update({'Forum-Leaks': some((50, None), (54, '09:00'), (53, '08:00')), 'Forum-Leaks?page=2': some((52, '07:00'), (51, '06:00')) + listing('21-12-26, 05:18 PM')})
+        pages.update({f'Thread-{n}': post(n, '22-12-26, 05:00 AM', f'smokebusy{n}') for n in range(50, 56)})
+        assert forums.visit(busy, state) == 2 and asked[-4:] == ['Forum-Leaks', 'Forum-Leaks?page=2', 'Thread-54', 'Thread-53'], asked[-5:]
+        pages['Forum-Leaks'] = some((55, '10:00'), (54, '09:00'))
+        assert forums.visit(busy, state) == 2 and asked[-3:] == ['Forum-Leaks', 'Thread-55', 'Thread-52'], asked[-4:]
+        assert forums.visit(busy, state) == 2 and asked[-3:] == ['Forum-Leaks', 'Thread-51', 'Thread-50'], asked[-4:]
+        assert forums.visit(busy, state) == 0 and asked[-1] == 'Forum-Leaks', 'a thread is read twice'
+        # A thread that does not answer is tried by three visits, a page that does not answer by the next one
+        pages.update({'Forum-Leaks': some((57, '11:00'), (56, '10:30')), 'Thread-57': post(57, '22-12-26, 05:00 AM', 'smokebusy57')})
+        assert forums.visit(busy, state) == 1 and asked[-3:] == ['Forum-Leaks?page=2', 'Thread-57', 'Thread-56'], asked[-4:]
+        pages['Forum-Leaks'] = some((57, '11:00'))
+        for _ in range(2):
+            assert forums.visit(busy, state) == 0 and asked[-1] == 'Thread-56', asked[-4:]
+        assert forums.visit(busy, state) == 0 and asked[-1] == 'Forum-Leaks', asked[-4:]
+        del pages['Forum-Leaks?page=2']
+        pages['Forum-Leaks'] = some((58, '11:30'))
+        pages['Thread-58'] = post(58, '22-12-26, 05:00 AM', 'smokebusy58')
+        assert forums.visit(busy, state) == 1 and forums.visit(busy, state) == 0 and asked[-1] == 'Forum-Leaks?page=2', asked[-4:]
+        pages.clear()
+        pages.update(kept)
+
+        # The older pages, within maxThreads: one thread is left for the next visit
+        old = ''.join(listing('01-12-26, 05:18 PM').replace('tid_41', f'tid_{n}').replace('Thread-One', f'Thread-{word}')
+                      for n, word in ((41, 'One'), (42, 'Two'), (43, 'Three')))
+        pages.update({'Forum-Leaks?page=2': old, 'Forum-Leaks?page=3': '', 'Thread-Two': post(3, '01-12-26, 05:18 PM', 'smokeold'),
+                      'Thread-Three': post(4, '01-12-26, 05:18 PM', 'smokeolder')})
+        history = {**forum, 'pages': 2, 'sections': ['Forum-Leaks'], 'maxThreads': 1}
+        assert forums.visit(history, state) == 1 and asked[-1] == 'Thread-Two', asked[-3:]
+        assert forums.visit(history, state) == 1 and asked[-1] == 'Thread-Three', asked[-3:]
+        assert forums.visit(history, state) == 0 and asked[-1] == 'Forum-Leaks', 'old page read again'
         pages.clear()
         assert forums.visit(forum, state) is None
     from lib.objects import ail_objects
@@ -443,8 +481,8 @@ def test_forums():
     key = {'X-AIL-AUTH': ail_users.get_default_admin_token()}
     status, _, body = call('/api/v1/forums/announcements?since=1&limit=500', key)
     mine = [a for a in json.loads(body)['announcements'] if a['forum'] == name]
-    assert status == 200 and len(mine) == 1 and mine[0]['title'] == 'Smokethread one' and mine[0]['author'] == 'bob', mine
-    assert json.loads(call(f'/api/v1/forums/announcements?since={mine[0]["seen"]}', key)[2])['announcements'] == []
+    assert status == 200 and len(mine) == len({a['thread'] for a in mine}) == 11 and mine[0]['title'] == 'Smokethread one' and mine[0]['author'] == 'bob', mine
+    assert json.loads(call(f'/api/v1/forums/announcements?since={mine[-1]["seen"]}', key)[2])['announcements'] == []
     for query in ('since=x', 'limit=0', 'limit=1000', 'since=nan'):
         assert call(f'/api/v1/forums/announcements?{query}', key)[0] == 400, query
     from lib import forums_viewer
@@ -465,7 +503,7 @@ def test_forums():
     def article(number):
         return f"""<article id="post-{identifiers[number - 1]}"><a href="/u/bob"><span class="truncate">Bob</span><span>VIP</span></a>
           <time datetime="2020-01-01T00:00:00.000Z">joined</time><div><div><time datetime="2026-12-20T10:00:0{number}.000Z">1h</time>
-          <a href="/threads/some-title-x1y2#post-{identifiers[number - 1]}">#{number}</a></div><div>smokebody{number}</div></div></article>"""
+          <a href="/threads/some-title-x1y2#post-{identifiers[number - 1]}">#{'<!-- -->' if number == 1 else ''}{number}</a></div><div>smokebody{number}</div></div></article>"""
 
     hidden = '<p>Reply to view</p><p>This thread hides its content until you reply</p>'
     pages = {'forums/leaks': row('2026-12-20T10:00:01.000Z'),
@@ -557,6 +595,13 @@ def test_chats():
 
     retry(found, 90)
     Tracker.Tracker(uuid).delete()
+
+    # The search accepts a chat protocol that was not there when the interface started
+    from unittest import mock
+    from lib import search_engine
+    with mock.patch.object(search_engine, 'INDEX_NAMES', ['title']):
+        assert search_engine.api_check_indexes(['title', 'ctelegram'])[1] == 200
+        assert search_engine.api_check_indexes(['cunknown'])[1] == 404
     print('chats: ok')
 
 

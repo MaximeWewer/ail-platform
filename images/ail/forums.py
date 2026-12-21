@@ -8,7 +8,8 @@ pages that anybody can see, or a member with `account`: no message, no attachmen
 
 A section lists its threads with the date of their last post. A new thread is read from its first page, a thread
 with new posts from its last one, the others are left alone. The first post starts with the title of its thread,
-so that the trackers see it.
+so that the trackers see it. The pages of a section are read until the
+point where the last visit stopped. With `pages`, the older pages of the sections follow, a few threads at each visit.
 
 Environment:
     FORUMS_BROWSER_URL   nodriver service, for the forums with `via: browser`
@@ -28,9 +29,12 @@ import yaml
 from bs4 import BeautifulSoup, Comment
 
 KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', 'utcOffset', 'maxThreads', 'pause',
-        'click', 'engine', 'account'}
+        'click', 'engine', 'account', 'pages'}
 CAPTURE_TIMEOUT = 180
 ANNOUNCEMENTS = 5000  # last new threads kept for the API
+CATCH_UP = 5  # pages of a section, at most, to find where the last visit stopped
+BACKLOG = 1000  # threads of a forum kept for the next visits
+TRIES = 3  # visits that try to read a thread that does not answer
 RETRY = 3600  # seconds, after a forum that did not answer
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
 
@@ -44,7 +48,7 @@ def parse_forum(item):
     if set(item) - KEYS:
         raise ValueError(f'unknown key {", ".join(sorted(set(item) - KEYS))}')
     forum = {'frequency': '6h', 'via': 'lacus', 'direct': False, 'dateFormat': '%m-%d-%Y, %I:%M %p', 'utcOffset': 0,
-             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', 'account': '', **item}
+             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', 'account': '', 'pages': 1, **item}
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', str(forum.get('name'))):
         raise ValueError('name: lower case letters, digits and hyphens')
     parts = urllib.parse.urlsplit(str(forum.get('url')))
@@ -71,7 +75,7 @@ def parse_forum(item):
         raise ValueError('click: the text of a button, with via: browser')
     if not isinstance(forum['utcOffset'], (int, float)) or not -12 <= forum['utcOffset'] <= 14:
         raise ValueError('utcOffset: hours, from -12 to 14')
-    for key, low, high in (('maxThreads', 1, 200), ('pause', 0, 600)):
+    for key, low, high in (('maxThreads', 1, 200), ('pause', 0, 600), ('pages', 1, 50)):
         if not isinstance(forum[key], int) or not low <= forum[key] <= high:
             raise ValueError(f'{key}: from {low} to {high}')
     try:
@@ -215,7 +219,9 @@ def parse_breachforums_section(page, url, _):
 def parse_breachforums_thread(page, _):
     posts = []
     for post in BeautifulSoup(page, 'lxml').select('article[id^="post-"]'):
-        number = post.find('a', href=re.compile(r'#post-[\w-]+$'), string=re.compile(r'^\s*#\d+\s*$'))
+        # Written #<!-- -->1 until the scripts of the page have run
+        number = next((a for a in post.find_all('a', href=re.compile(r'#post-[\w-]+$'))
+                       if re.fullmatch(r'#\s*\d+', text_of(a))), None)
         body = number.parent.find_next_sibling('div') if number else None
         author = next((a for a in post.select('a[href^="/u/"]') if text_of(a)), None)
         text, links = element_text(body) if body else ('', [])
@@ -348,6 +354,25 @@ class State:
         self.db.zadd('forum:announcements', {json.dumps(entry, ensure_ascii=False, sort_keys=True): time.time()})
         self.db.zremrangebyrank('forum:announcements', 0, -ANNOUNCEMENTS - 1)
 
+    def page(self, group, section):
+        """Next old page of a section to read."""
+        return int(self.db.hget(f'{self.prefix}:page:{group}', section) or 2)
+
+    def turn(self, group, section, page):
+        self.db.hset(f'{self.prefix}:page:{group}', section, page + 1)
+
+    def mark(self, group, section, last=None):
+        """Date of the last post up to which a section was read, set when it is given."""
+        if last is not None:
+            self.db.hset(f'{self.prefix}:mark:{group}', section, last)
+        return int(self.db.hget(f'{self.prefix}:mark:{group}', section) or 0)
+
+    def backlog(self, group, threads=None):
+        """Threads found by a visit that had no room for them, set when they are given."""
+        if threads is not None:
+            self.db.hset(f'{self.prefix}:backlog', group, json.dumps(threads))
+        return json.loads(self.db.hget(f'{self.prefix}:backlog', group) or '[]')
+
     def next_visit(self, name):
         return float(self.db.hget(f'{self.prefix}:next', name) or 0)
 
@@ -375,48 +400,120 @@ def pause(forum):
     time.sleep(forum['pause'] * random.uniform(0.5, 1.5))  # noqa: S311
 
 
+def list_threads(forum, path, page=1):
+    """A page of a section, without threads after its end, or None when there is no answer."""
+    url = urllib.parse.urljoin(forum['url'], path)
+    html, error = fetch(forum, url if page == 1 else f'{url}{"&" if "?" in url else "?"}page={page}')
+    section = ENGINES[forum['engine']][0](html, url, forum) if html else None
+    if page > 1 and section and not section['threads']:
+        return {**section, 'url': url}
+    if not section or not section['id'] or not section['threads']:
+        log(f'{forum["name"]}: {path}{f", page {page}" if page > 1 else ""}: {error or "no thread, a member page?"}')
+        return None
+    return {**section, 'url': url}
+
+
+def list_new_threads(forum, path, state):
+    """The first page of a section, and the next ones until the point where the visit before stopped."""
+    mark = state.mark(forum['name'], path)
+    section = more = list_threads(forum, path)
+    page, known = 1, set()  # its last thread is the one to compare: the first ones can be old and pinned
+    while more and mark and page < CATCH_UP and more['threads'] and (more['threads'][-1]['last'] or 0) > mark:
+        if known.issuperset(t['id'] for t in more['threads']):  # MyBB gives its last page again
+            break
+        known.update(t['id'] for t in more['threads'])
+        page += 1
+        pause(forum)
+        more = list_threads(forum, path, page)
+        section['threads'] = section['threads'] + (more['threads'] if more else [])
+    if section:  # a missing page is looked for again by the next visit
+        section['mark'] = max(t['last'] or 0 for t in section['threads']) if more else mark
+    return section
+
+
+def import_thread(forum, state, section, thread, is_new):
+    """Send the new posts of a thread to AIL. Returns their number and the number of those without a date, or
+    None when the thread did not answer."""
+    posts, error = read_thread(forum, thread, is_new)
+    if not posts:
+        log(f'{forum["name"]}: thread {thread["id"]}: {error or "no post"}')
+        return None
+    if is_new:
+        state.announce(forum, section, thread, posts[0])
+        posts[0]['text'] = f'{thread["title"]}\n\n{posts[0]["text"]}'
+    undated = sum(post['timestamp'] is None for post in posts)
+    posts = [p for p in posts if p['timestamp'] is not None and p['text'] and not known_post(forum, p['id'])]
+    if posts:
+        queue(to_feeder(forum, section, thread, posts))
+    state.read(forum['name'], thread['id'], thread['last'])
+    return len(posts), undated
+
+
+def visit_history(forum, state, room):
+    """Threads of the older pages, for what is left of the visit: page 2 of each section, then page 3..."""
+    found = undated = 0
+    for page in range(2, forum['pages'] + 1):
+        for path in forum['sections']:
+            if room <= 0:
+                return found, undated
+            if state.page(forum['name'], path) != page:
+                continue
+            section = list_threads(forum, path, page)
+            pause(forum)
+            if not section:
+                continue
+            threads = [t for t in section['threads'] if state.last(forum['name'], t['id']) is None]
+            for thread in threads[:room]:
+                counts = import_thread(forum, state, section, thread, True) or (0, 0)
+                found, undated = found + counts[0], undated + counts[1]
+                pause(forum)
+            if len(threads) <= room:  # else the rest of the page is for the next visit
+                state.turn(forum['name'], path, page)
+            room -= len(threads)
+    return found, undated
+
+
 def visit(forum, state):
     """One visit of a forum. Returns the number of posts found, or None when it did not answer."""
     declare(forum)
-    todo, seen, answered, undated = [], set(), False, 0
+    todo, seen, marks, found, undated = [], set(), {}, 0, 0
     for path in forum['sections']:
-        url = urllib.parse.urljoin(forum['url'], path)
-        page, error = fetch(forum, url)
-        section = ENGINES[forum['engine']][0](page, url, forum) if page else None
-        if not section or not section['id'] or not section['threads']:
-            log(f'{forum["name"]}: {path}: {error or "no thread, a member page?"}')
+        section = list_new_threads(forum, path, state)
+        if not section:
             continue
-        answered = True
-        section['url'] = url
+        marks[path] = section['mark']
         for thread in section['threads']:
             before = state.last(forum['name'], thread['id'])
             if thread['id'] in seen or (before is not None and int(before) >= (thread['last'] or 0)):
                 continue
             seen.add(thread['id'])
-            todo.append((before is None, section, thread))
+            todo.append((before is None, {**section, 'threads': []}, thread))
         pause(forum)
-    if not answered:
+    if not marks:
         return None
+    for _, section, thread in state.backlog(forum['name']):
+        before = state.last(forum['name'], thread['id'])
+        if thread['id'] not in seen and (before is None or int(before) < (thread['last'] or 0)):
+            todo.append((before is None, section, thread))
     todo.sort(key=lambda t: t[2]['last'] or 0, reverse=True)
-    found = 0
+    # Kept before the threads are read: a restart must not lose them
+    state.backlog(forum['name'], todo[:BACKLOG])
+    for path, last in marks.items():
+        state.mark(forum['name'], path, last)
+    again = []
     for is_new, section, thread in todo[:forum['maxThreads']]:
-        posts, error = read_thread(forum, thread, is_new)
-        if not posts:
-            log(f'{forum["name"]}: thread {thread["id"]}: {error or "no post"}')
-            pause(forum)
-            continue
-        if is_new:
-            state.announce(forum, section, thread, posts[0])
-            posts[0]['text'] = f'{thread["title"]}\n\n{posts[0]["text"]}'
-        undated += sum(post['timestamp'] is None for post in posts)
-        posts = [p for p in posts if p['timestamp'] is not None and p['text'] and not known_post(forum, p['id'])]
-        if posts:
-            queue(to_feeder(forum, section, thread, posts))
-            found += len(posts)
-        state.read(forum['name'], thread['id'], thread['last'])
+        counts = import_thread(forum, state, section, thread, is_new)
+        if counts:
+            found, undated = found + counts[0], undated + counts[1]
+        elif thread.get('tries', 1) < TRIES:
+            again.append((is_new, section, {**thread, 'tries': thread.get('tries', 1) + 1}))
         pause(forum)
+    state.backlog(forum['name'], (again + todo[forum['maxThreads']:])[:BACKLOG])
+    old = visit_history(forum, state, forum['maxThreads'] - len(todo))
+    found, undated = found + old[0], undated + old[1]
     late = max(0, len(todo) - forum['maxThreads'])
     log(f'{forum["name"]}: {found} new posts in {min(len(todo), forum["maxThreads"])} threads'
+        + (f' and {old[0]} of them in older pages' if old[0] else '')
         + (f', {late} threads left for the next visit' if late else '')
         + (f', {undated} posts without a readable date: check dateFormat' if undated else ''))
     return found

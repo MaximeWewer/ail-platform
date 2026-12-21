@@ -151,7 +151,8 @@ AIL has a **Forums** page, but its public code has no crawler for it. With `foru
 | `engine` | Software of the forum: `mybb` (default), or `breachforums` for the one of the last BreachForums |
 | `url`, `sections` | Home page, ending with `/`, and the pages that list the threads, such as `Forum-Databases`, or `forums/databases` with `breachforums` |
 | `frequency` | Hours between two visits, `6h` by default |
-| `maxThreads`, `pause` | Threads read at each visit (30), the most recent first, and average seconds between two pages (20) |
+| `pages` | Pages of each section to read, 1 by default. The new threads always come first, up to where the last visit stopped, then the older pages with what is left of `maxThreads`: the history arrives over several visits, and each page is read once |
+| `maxThreads`, `pause` | Threads read at each visit (30), the most recent first, the others wait for the next one, and average seconds between two pages (20) |
 | `dateFormat` | Dates of the forum, `%m-%d-%Y, %I:%M %p` by default. A post without a readable date is not imported, and the log says so |
 | `utcOffset` | Hours between the clock of the forum and UTC, 0 by default. The bottom of the page often shows the time |
 | `via` | `lacus` (default), or `browser` for a forum that checks its visitors: needs `browser.enabled` in the chart `lacus` |
