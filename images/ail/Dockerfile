@@ -124,7 +124,7 @@ RUN apt-get install -y --no-install-recommends graphviz
 
 WORKDIR /opt/ail
 COPY --from=source /opt/ail ./
-COPY ail/launcher.py ail/watch.py ./
+COPY ail/launcher.py ail/watch.py ail/forums.py ./
 COPY ail/build/docker_config.py /build/
 COPY --from=web-assets /ail/var/www/static/ ./var/www/static/
 

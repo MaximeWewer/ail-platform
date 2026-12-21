@@ -5,6 +5,7 @@
 !ail/requirements/requirements.lock
 !ail/launcher.py
 !ail/watch.py
+!ail/forums.py
 !lacus/build
 !tor/torrc
 !nodriver/capture.py

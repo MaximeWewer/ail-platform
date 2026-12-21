@@ -1,5 +1,6 @@
 secret: {existingSecret: ail-secrets}
 networkPolicy: {allowedDomains: [onion.ail-project.org]}
+forums: {enabled: true}
 watch:
   enabled: true
   list:
@@ -28,4 +29,12 @@ watch:
         - https://www.example.org/
         - {url: https://www.example.net/news, frequency: 6h, depth: 1}
       telegram: {frequency: 6h, channels: [example]}
+    forums:
+      - {name: example-forum, url: https://forum.example.org/, sections: [Forum-Databases], frequency: 6h}
+      - name: other-forum
+        url: https://other.example.org/
+        sections: [Forum-Leaks, Forum-Databases]
+        via: browser
+        dateFormat: '%d-%m-%y, %I:%M %p'
+        utcOffset: 5.5
     options: {onionFilter: true, passiveSsh: false, tag: example}

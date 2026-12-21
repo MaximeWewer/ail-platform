@@ -148,6 +148,15 @@ watch:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 1Gi}
 
+# Reads the forums of the watch list (`watch.list.forums`), see [Forums](#forums)
+forums:
+  enabled: false
+  # -- Address of the browser of the chart `lacus`, for the forums with `via: browser`
+  browserUrl: http://lacus-browser.lacus.svc.cluster.local:7200
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
 ingress:
   enabled: false
   className: ""

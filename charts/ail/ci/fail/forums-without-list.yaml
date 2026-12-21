@@ -1,0 +1,3 @@
+# expect: forums.enabled needs watch.enabled
+secret: {existingSecret: ail-secrets}
+forums: {enabled: true}

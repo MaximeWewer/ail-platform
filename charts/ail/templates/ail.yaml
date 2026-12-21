@@ -143,6 +143,29 @@ spec:
             - {name: watch, mountPath: /watch, readOnly: true}
         {{- end }}
         {{- end }}
+        {{- with .Values.forums }}
+        {{- if .enabled }}
+        {{- if not $.Values.watch.enabled }}
+        {{- fail "forums.enabled needs watch.enabled: the forums are in the watch list" }}
+        {{- end }}
+        - name: forums
+          image: {{ $image }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["forums", "/watch/watch.yaml"]
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+          env:
+            - name: FORUMS_BROWSER_URL
+              value: {{ .browserUrl | quote }}
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: watch, mountPath: /watch, readOnly: true}
+        {{- end }}
+        {{- end }}
       volumes:
         {{- include "ail.configVolumes" . | nindent 8 }}
         {{- if .Values.watch.enabled }}

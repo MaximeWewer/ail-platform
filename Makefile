@@ -64,6 +64,7 @@ test test-sync test-kind: export AIL_IMAGE = ail-platform/ail-framework:test
 test test-sync test-kind: export LACUS_WEB_IMAGE = ail-platform/lacus-web:test
 test test-sync test-kind: export LACUS_CAPTURE_IMAGE = ail-platform/lacus-capture:test
 test test-sync test-kind: export TOR_IMAGE = ail-platform/tor:test
+test-kind: export NODRIVER_IMAGE = ail-platform/nodriver:test
 
 test:
 	tests/run.sh --tor

@@ -1,0 +1,12 @@
+diff --git a/bin/lib/ail_core.py b/bin/lib/ail_core.py
+--- a/bin/lib/ail_core.py
++++ b/bin/lib/ail_core.py
+@@ -31,7 +31,7 @@
+ 
+ AIL_OBJS_QUEUES = {'barcode', 'decoded', 'file-name', 'image', 'item', 'message', 'ocr', 'pgp', 'qrcode', 'screenshot', 'title'}   # ADD TAGS ???
+ 
+-AIL_OBJS_TRACKED = {'barcode', 'decoded', 'file-name', 'item', 'message', 'ocr', 'pgp', 'qrcode', 'title'}
++AIL_OBJS_TRACKED = {'barcode', 'decoded', 'file-name', 'item', 'message', 'ocr', 'pgp', 'post', 'qrcode', 'title'}
+ 
+ AIL_OBJS_RETRO_HUNTED = {'decoded', 'item', 'message', 'ocr'}  # TODO PGP, TITLE
+ 

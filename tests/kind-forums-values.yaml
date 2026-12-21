@@ -1,0 +1,7 @@
+# A list that only asks for local names: nothing is read during the test.
+watch:
+  enabled: true
+  list:
+    searches: {domains: [example.com]}
+    sources: {sites: ["https://www.example.org/"]}
+forums: {enabled: true}

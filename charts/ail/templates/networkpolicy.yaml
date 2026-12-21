@@ -39,6 +39,14 @@ spec:
           podSelector:
             matchLabels: {app.kubernetes.io/name: lacus, app.kubernetes.io/component: lacus}
       ports: [{protocol: TCP, port: 7100}]
+    {{- if .Values.forums.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.lacus.namespace }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: lacus, app.kubernetes.io/component: browser}
+      ports: [{protocol: TCP, port: 7200}]
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

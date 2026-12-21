@@ -38,7 +38,7 @@ image() { # <helm prefix> <image>
 }
 
 kind create cluster --name "$cluster" --wait 120s
-for i in "$AIL_IMAGE" "$LACUS_WEB_IMAGE" "$LACUS_CAPTURE_IMAGE" "$TOR_IMAGE"; do
+for i in "$AIL_IMAGE" "$LACUS_WEB_IMAGE" "$LACUS_CAPTURE_IMAGE" "$TOR_IMAGE" "$NODRIVER_IMAGE"; do
     docker save "$i" | docker exec -i "$cluster-control-plane" ctr -n k8s.io images import - >/dev/null
 done
 
@@ -71,10 +71,11 @@ done
 # shellcheck disable=SC2046
 helm install lacus charts/lacus -n lacus -f charts/lacus/ci/default-values.yaml --wait --timeout 10m \
     --set runtimeClassName=gvisor \
-    $(image image.web "$LACUS_WEB_IMAGE") $(image image.capture "$LACUS_CAPTURE_IMAGE") $(image tor.image "$TOR_IMAGE")
+    $(image image.web "$LACUS_WEB_IMAGE") $(image image.capture "$LACUS_CAPTURE_IMAGE") $(image tor.image "$TOR_IMAGE") \
+    $(image browser.image "$NODRIVER_IMAGE")
 # shellcheck disable=SC2046
 helm install ail charts/ail -n ail -f charts/ail/ci/default-values.yaml --wait --timeout 15m \
-    -f tests/kind-jwt-values.yaml $(image image "$AIL_IMAGE")
+    -f tests/kind-jwt-values.yaml -f tests/kind-forums-values.yaml $(image image "$AIL_IMAGE")
 helm test lacus -n lacus --timeout 5m
 helm test ail -n ail --timeout 5m
 
@@ -83,9 +84,30 @@ kubectl -n lacus exec deploy/lacus -c capture -- /usr/bin/python3 -c \
 
 # The test runs in a pod whose only way out is Lacus.
 kubectl -n ail exec -i ail-0 -c modules -- /usr/bin/python3 -W ignore - --local "$@" < tests/smoke.py
-for pod in ail/ail-0/modules lacus/deploy/lacus/capture; do
+
+# The browser, under gVisor too: it answers to AIL, through Tor, and refuses to go without it.
+kubectl -n ail exec -i ail-0 -c forums -- /usr/bin/python3 -W ignore - "$@" <<'EOF'
+import os, sys, urllib.error
+sys.path[:0] = [os.environ['AIL_HOME'], os.environ['AIL_BIN']]
+import forums
+try:
+    forums.from_browser('https://check.torproject.org/', True)
+    sys.exit('the browser went out without the proxy')
+except urllib.error.HTTPError as e:
+    assert e.code == 403, e
+if '--tor' in sys.argv:
+    for _ in range(3):
+        page, error = forums.from_browser('https://check.torproject.org/', False)
+        if page:
+            break
+    assert 'Congratulations' in page, error or page[:300]
+print('browser: ok')
+EOF
+for pod in ail/ail-0/modules lacus/deploy/lacus/capture lacus/deploy/lacus-browser/browser; do
     ns=${pod%%/*}; container=${pod##*/}; target=${pod#*/}; target=${target%/*}
-    if kubectl -n "$ns" exec "$target" -c "$container" -- /usr/bin/python3 -c \
+    python=/usr/bin/python3
+    if [ "$container" = browser ]; then python=python3; fi
+    if kubectl -n "$ns" exec "$target" -c "$container" -- "$python" -c \
         "import socket; socket.create_connection(('1.1.1.1', 443), 5)" 2>/dev/null; then
         echo "$pod reaches Internet"; exit 1
     fi

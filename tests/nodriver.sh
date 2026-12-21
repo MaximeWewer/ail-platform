@@ -8,7 +8,7 @@ name=nodriver-smoke
 work=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$name-site" >/dev/null 2>&1 || true
+    docker rm -f "$name-site" "$name-service" "$name-strict" >/dev/null 2>&1 || true
     docker network rm "$name" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -18,6 +18,8 @@ filler=$(printf 'text %.0s' {1..100})
 echo "<title>Forum</title><p id=p>before</p><script>p.textContent='after '+(navigator.webdriver?'robot':'browser')</script>$filler" > "$work/ok.html"
 echo "<title>Just a moment...</title><script>window._cf_chl_opt={}</script>$filler" > "$work/challenge.html"
 echo "<title>Attention Required! | Cloudflare</title>$filler" > "$work/blocked.html"
+echo "<title>DDoS-Guard</title><script>setTimeout(()=>location='ok.html',5000)</script>$filler" > "$work/wait.html"
+echo "<title>Forum</title><button onclick=\"location='ok.html'\">Verify Humanity</button>$filler" > "$work/button.html"
 chmod -R a+rX "$work"
 
 docker network create --internal "$name" >/dev/null
@@ -36,7 +38,10 @@ url="http://$name-site"
 # The three browsers do not depend on each other.
 capture --direct --timeout 30 "$url/ok.html" > "$work/1" &
 capture --direct --timeout 6 "$url/challenge.html" "$url/blocked.html" > "$work/2" &
+capture --direct --timeout 30 --click "verify humanity" "$url/wait.html" "$url/button.html" > "$work/6" &
 wait
+expect "$(sed -n 1p "$work/6")" '"status": "ok", "clicks": 0.*after browser'
+expect "$(sed -n 2p "$work/6")" '"status": "ok", "clicks": 1.*after browser'
 expect "$(cat "$work/1")" '"status": "ok".*after browser'
 expect "$(sed -n 1p "$work/2")" '"status": "challenge"'
 expect "$(sed -n 2p "$work/2")" '"status": "blocked"'
@@ -46,6 +51,36 @@ before=$(docker logs "$name-site" 2>&1 | grep -c GET)
 expect "$(capture --proxy "socks5://$name-site:9050" --timeout 15 "$url/ok.html")" '"status": "error"'
 after=$(docker logs "$name-site" 2>&1 | grep -c GET)
 [ "$before" = "$after" ] || { echo "the page was read without the proxy"; exit 1; }
+
+# The service: one page at a time, never without the proxy unless it is allowed to.
+docker run -d --name "$name-service" --network "$name" --read-only --user 65532:65532 --cap-drop ALL \
+    --security-opt no-new-privileges --tmpfs /tmp:mode=1777,nosuid,nodev -e ALLOW_DIRECT=true "$image" \
+    --serve 7200 --proxy "socks5://$name-site:9050" --timeout 20 >/dev/null
+docker run -d --name "$name-strict" --network "$name" "$image" --serve 7200 --proxy "socks5://$name-site:9050" >/dev/null
+ask() { # <container> <body>
+    docker run -i --rm --network "$name" "$site" python - "$@" <<'EOF'
+import sys, time, urllib.request, urllib.error
+for _ in range(40):
+    try:
+        urllib.request.urlopen(f"http://{sys.argv[1]}:7200/health", timeout=3); break
+    except OSError:
+        time.sleep(0.5)
+try:
+    print(urllib.request.urlopen(f"http://{sys.argv[1]}:7200/capture", sys.argv[2].encode(), timeout=120).read().decode())
+except urllib.error.HTTPError as e:
+    print(e.code)
+EOF
+}
+ask "$name-service" "{\"url\": \"$url/ok.html\", \"direct\": true}" > "$work/3" &
+ask "$name-strict" "{\"url\": \"$url/ok.html\", \"direct\": true}" > "$work/4" &
+ask "$name-strict" '{"url": "file:///etc/passwd"}' > "$work/5" &
+wait
+expect "$(cat "$work/3")" '"status": "ok".*after browser'
+expect "$(cat "$work/4")" '^403$'
+expect "$(cat "$work/5")" '^400$'
+# The cookies of the first visit are kept, and the browser leaves nothing running.
+expect "$(ask "$name-service" "{\"url\": \"$url/ok.html\", \"direct\": true}")" '"status": "ok"'
+expect "$(docker exec "$name-service" sh -c 'ls /tmp/profiles | wc -l; cat /proc/[0-9]*/comm 2>/dev/null | grep -c chrom' | tr '\n' ' ')" '^1 0 '
 
 # The way out is always an explicit choice.
 if docker run --rm "$image" "$url/ok.html" >/dev/null 2>&1; then echo "no proxy was accepted"; exit 1; fi

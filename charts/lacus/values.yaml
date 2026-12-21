@@ -82,8 +82,23 @@ tor:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}
 
+# A second browser, for the sites that check their visitors before they answer, see [Browser](#browser)
+browser:
+  enabled: false
+  image:
+    repository: ghcr.io/maximewewer/nodriver
+    tag: ""
+    digest: ""
+  # -- Let a request ask for a page **without the proxy**: the site then sees the address of your cluster
+  allowDirect: false
+  # -- Maximum duration of a page, in seconds
+  timeout: 90
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 3Gi}
+
 networkPolicy:
-  # -- Isolate Lacus and Tor
+  # -- Isolate Lacus, its browser and Tor
   enabled: true
   # -- `kubernetes` or `cilium`. `cilium` also restricts the DNS queries of Lacus to the name of the proxy
   flavor: kubernetes

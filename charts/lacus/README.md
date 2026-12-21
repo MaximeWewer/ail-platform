@@ -15,6 +15,7 @@ Then give `http://lacus.lacus.svc.cluster.local:7100` to the `ail` chart.
 | --- | --- |
 | `lacus` | One pod: API, capture manager with Chromium and Firefox, and Valkey behind a unix socket |
 | `lacus-tor` | Tor client |
+| `lacus-browser` | Optional: a second browser, for the sites that check their visitors |
 
 Captures stay in memory until they expire. Nothing but the state of Tor is written to a volume.
 
@@ -27,6 +28,13 @@ Lacus opens hostile pages, so the chart assumes that its browser will be comprom
 - Tor cannot reach the ranges of `networkPolicy.blockedRanges`. **Add your own public prefixes to it.**
 - `networkPolicy.flavor: cilium` also limits the DNS queries to the name of the proxy. Otherwise, a compromised browser can send data out through DNS names.
 - **The browsers run without their own sandbox**: Playwright disables it. Set `runtimeClassName` to a sandboxed runtime such as gVisor, and use a dedicated node.
+
+## Browser
+
+Some sites show a page that checks the browser before the real one, and Lacus stops there. `browser.enabled: true` adds a browser that can pass some of these checks: the box of Cloudflare, the pages that only ask to wait (DDoS-Guard, Anubis) and the button of a site. Not the captchas with images or text to copy. It reads one page at a time, and AIL only uses it for the forums that ask for it (`via: browser`).
+
+- It is as isolated as Lacus: same proxy, same `runtimeClassName`, only the namespace of AIL reaches it.
+- Some sites refuse every visitor from Tor. `browser.allowDirect: true` lets a request leave **without the proxy**, on ports 80 and 443 only, and never to `networkPolicy.blockedRanges`. The site then sees the address of your cluster: off by default, and each forum must also ask for it with `direct: true`.
 
 ## gVisor
 
@@ -55,6 +63,15 @@ When Cilium replaces kube-proxy, also set `socketLB.hostNamespaceOnly=true`. Oth
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` |  |
+| browser.allowDirect | bool | `false` | Let a request ask for a page **without the proxy**: the site then sees the address of your cluster |
+| browser.enabled | bool | `false` |  |
+| browser.image.digest | string | `""` |  |
+| browser.image.repository | string | `"ghcr.io/maximewewer/nodriver"` |  |
+| browser.image.tag | string | `""` |  |
+| browser.resources.limits.memory | string | `"3Gi"` |  |
+| browser.resources.requests.cpu | string | `"250m"` |  |
+| browser.resources.requests.memory | string | `"512Mi"` |  |
+| browser.timeout | int | `90` | Maximum duration of a page, in seconds |
 | capture.concurrent | int | `4` | Captures at the same time, about 2 GB of memory each |
 | capture.expireResults | int | `36000` | Time during which a result can be fetched, in seconds. Results stay in memory |
 | capture.maxRetries | int | `3` |  |
@@ -74,7 +91,7 @@ When Cilium replaces kube-proxy, also set `socketLB.hostNamespaceOnly=true`. Oth
 | networkPolicy.ailNamespace | string | `"ail"` | Namespace of AIL, the only one that reaches the API |
 | networkPolicy.blockedRanges | list | `["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10","169.254.0.0/16","127.0.0.0/8"]` | Ranges that neither Tor nor Lacus may reach. Add your own public prefixes |
 | networkPolicy.clusterDomain | string | `"cluster.local"` | Domain of the cluster |
-| networkPolicy.enabled | bool | `true` | Isolate Lacus and Tor |
+| networkPolicy.enabled | bool | `true` | Isolate Lacus, its browser and Tor |
 | networkPolicy.flavor | string | `"kubernetes"` | `kubernetes` or `cilium`. `cilium` also restricts the DNS queries of Lacus to the name of the proxy |
 | nodeSelector | object | `{}` |  |
 | podAnnotations | object | `{}` |  |

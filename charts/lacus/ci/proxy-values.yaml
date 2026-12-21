@@ -3,3 +3,4 @@ proxy:
   all: false
   url: socks5://proxy.example.com:1080
   egress: [{to: [{ipBlock: {cidr: 192.0.2.20/32}}], ports: [{protocol: TCP, port: 1080}]}]
+browser: {enabled: true, allowDirect: true}

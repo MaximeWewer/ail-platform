@@ -15,6 +15,7 @@ Then give `http://lacus.lacus.svc.cluster.local:7100` to the `ail` chart.
 | --- | --- |
 | `lacus` | One pod: API, capture manager with Chromium and Firefox, and Valkey behind a unix socket |
 | `lacus-tor` | Tor client |
+| `lacus-browser` | Optional: a second browser, for the sites that check their visitors |
 
 Captures stay in memory until they expire. Nothing but the state of Tor is written to a volume.
 
@@ -27,6 +28,13 @@ Lacus opens hostile pages, so the chart assumes that its browser will be comprom
 - Tor cannot reach the ranges of `networkPolicy.blockedRanges`. **Add your own public prefixes to it.**
 - `networkPolicy.flavor: cilium` also limits the DNS queries to the name of the proxy. Otherwise, a compromised browser can send data out through DNS names.
 - **The browsers run without their own sandbox**: Playwright disables it. Set `runtimeClassName` to a sandboxed runtime such as gVisor, and use a dedicated node.
+
+## Browser
+
+Some sites show a page that checks the browser before the real one, and Lacus stops there. `browser.enabled: true` adds a browser that can pass some of these checks: the box of Cloudflare, the pages that only ask to wait (DDoS-Guard, Anubis) and the button of a site. Not the captchas with images or text to copy. It reads one page at a time, and AIL only uses it for the forums that ask for it (`via: browser`).
+
+- It is as isolated as Lacus: same proxy, same `runtimeClassName`, only the namespace of AIL reaches it.
+- Some sites refuse every visitor from Tor. `browser.allowDirect: true` lets a request leave **without the proxy**, on ports 80 and 443 only, and never to `networkPolicy.blockedRanges`. The site then sees the address of your cluster: off by default, and each forum must also ask for it with `direct: true`.
 
 ## gVisor
 

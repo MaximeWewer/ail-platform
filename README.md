@@ -69,6 +69,7 @@ AIL is fetched at a pinned commit, then [`patches/`](images/ail/patches) is appl
 | `0009-jwt-login` | Single sign-on with the JWT of a reverse proxy, such as Teleport |
 | `0010-taxonomies-without-internet` | Every page that shows a tagged object downloads a list from GitHub: without Internet access, it hangs then fails. The local copy is used |
 | `0011-passive-ssh-timeout` | The crawler asks a Passive SSH server about each site, without a time limit: two minutes lost per site when it cannot be reached |
+| `0013-track-forum-posts` | The trackers never look at the posts of the forums |
 
 Differences with a standard AIL:
 

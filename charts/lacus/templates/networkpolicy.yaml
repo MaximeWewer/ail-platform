@@ -6,6 +6,7 @@
 {{- $name := include "lacus.fullname" . }}
 {{- $lacus := dict "root" . "component" "lacus" }}
 {{- $tor := dict "root" . "component" "tor" }}
+{{- $browser := dict "root" . "component" "browser" }}
 {{- $cilium := eq $np.flavor "cilium" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -96,11 +97,91 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "lacus.selectorLabels" $lacus | nindent 14 }}
+        {{- if .Values.browser.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "lacus.selectorLabels" $browser | nindent 14 }}
+        {{- end }}
   egress:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
               {{- toYaml $np.blockedRanges | nindent 14 }}
+{{- end }}
+{{- if .Values.browser.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-browser
+  labels:
+    {{- include "lacus.labels" $browser | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lacus.selectorLabels" $browser | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{protocol: TCP, port: 7200}]
+      from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $np.ailNamespace }}}
+        - podSelector:
+            matchLabels:
+              {{- include "lacus.selectorLabels" (dict "root" . "component" "test") | nindent 14 }}
+  egress:
+    {{- if .Values.tor.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "lacus.selectorLabels" $tor | nindent 14 }}
+      ports: [{protocol: TCP, port: 9050}]
+    {{- end }}
+    {{- with .Values.proxy.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if .Values.browser.allowDirect }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $np.blockedRanges | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- if or (not $cilium) .Values.browser.allowDirect (not .Values.tor.enabled) }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- end }}
+{{- if and $cilium .Values.tor.enabled (not .Values.browser.allowDirect) }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-browser-dns
+  labels:
+    {{- include "lacus.labels" $browser | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "lacus.selectorLabels" $browser | nindent 6 }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              - matchName: {{ include "lacus.torHost" . }}
+{{- end }}
 {{- end }}
 {{- end }}

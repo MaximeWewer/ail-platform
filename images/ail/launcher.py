@@ -7,6 +7,7 @@ AIL container launcher: what bin/LAUNCH.sh does, without screen nor shell.
     launcher.py init                     apply the database updates and create the first admin
     launcher.py run <group|script>...    run modules and restart the ones that stop
     launcher.py watch [--check] <file>   keep AIL in line with a list of searches and sources, see watch.py
+    launcher.py forums <file>            read the forums of this list, see forums.py
 
 Environment of gen-config:
     AIL_SECRET               derive the passwords from this value instead of drawing them: every
@@ -284,5 +285,8 @@ if __name__ == '__main__':
     elif command == 'watch' and args:
         import watch
         watch.main(args)
+    elif command == 'forums' and args:
+        import forums
+        forums.main(args)
     else:
         sys.exit(__doc__)

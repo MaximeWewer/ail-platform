@@ -22,9 +22,11 @@ import uuid
 import yaml
 import yara
 
+from forums import parse_forum
+
 OWNER = 'admin@admin.test'  # created by `launcher.py init`
 PREFIX = 'ea5ea110'
-OBJECTS = {'barcode', 'decoded', 'file-name', 'item', 'message', 'ocr', 'pgp', 'qrcode', 'title'}
+OBJECTS = {'barcode', 'decoded', 'file-name', 'item', 'message', 'ocr', 'pgp', 'post', 'qrcode', 'title'}
 FILTERS = {'mimetypes', 'sources', 'subtypes'}
 FREQUENCIES = {'hourly', 'daily', 'weekly', 'monthly'}
 RELOAD = 900  # seconds: also restores what was changed by hand
@@ -130,12 +132,13 @@ class Watch:
     def __init__(self, path):
         with open(path) as f:
             data = yaml.safe_load(f) or {}
-        self.errors, self.trackers, self.sources = [], {}, {}
-        self.check_keys(data, {'searches', 'trackers', 'sources', 'options'}, 'file')
+        self.errors, self.trackers, self.sources, self.forums = [], {}, {}, {}
+        self.check_keys(data, {'searches', 'trackers', 'sources', 'forums', 'options'}, 'file')
         self.load_options(data.get('options') or {})
         self.load_searches(data.get('searches') or {})
         self.load_trackers(data.get('trackers') or [])
         self.load_sources(data.get('sources') or {})
+        self.load_forums(data.get('forums') or [])
         if not self.trackers or not self.sources:
             self.errors.append('no search or no source: an empty list is taken for a mistake')
         if self.errors:
@@ -193,6 +196,14 @@ class Watch:
                 self.add(self.sources, item['url'], self.parse_source(**item))
             except (ValueError, KeyError, TypeError) as e:
                 self.errors.append(f'sources, {item}: {e}')
+
+    def load_forums(self, forums):
+        for item in forums:
+            try:
+                forum = parse_forum(item)
+                self.add(self.forums, forum['name'], forum)
+            except (ValueError, TypeError) as e:
+                self.errors.append(f'forums, {item.get("name") if isinstance(item, dict) else item}: {e}')
 
     @staticmethod
     def parse_source(url, frequency='daily', depth=0, **_):
@@ -272,6 +283,8 @@ def apply_trackers(watch):
             else:
                 tracker.edit(ail_kind, tracked, 1, org, webhook='', **options)
             print('~ tracker', name)
+        elif not filters:
+            tracker._add_active_indexes()  # a new version of AIL may track more types of objects
     for uid in present - set(wanted):
         tracker = Tracker.Tracker(uid)
         print('- tracker', tracker.get_description())
@@ -308,7 +321,7 @@ def apply(path):
     apply_options(watch)
     apply_trackers(watch)
     apply_sources(watch)
-    return f'{len(watch.trackers)} trackers, {len(watch.sources)} sources'
+    return f'{len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums'
 
 
 def follow(path):
@@ -337,7 +350,7 @@ def main(args):
     try:
         if mode == '--check':
             watch = Watch(path)
-            print(f'valid: {len(watch.trackers)} trackers, {len(watch.sources)} sources')
+            print(f'valid: {len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums')
             return
         sys.path.append(os.environ['AIL_BIN'])
         if mode == '--once':

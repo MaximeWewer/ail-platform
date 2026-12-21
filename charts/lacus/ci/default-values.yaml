@@ -7,3 +7,6 @@ web:
 valkey:
   maxmemory: 512mb
   resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 1Gi}}
+browser:
+  enabled: true
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 2Gi}}

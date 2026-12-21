@@ -335,6 +335,81 @@ def test_watch():
     print('watch list: ok')
 
 
+def test_forums():
+    """From the pages of a forum to its posts in AIL, found by a tracker."""
+    import forums
+    from unittest import mock
+    from lib import Tracker
+    from lib.objects.Forums import Forum
+
+    name = f'smoke-{uuid4().hex[:8]}'
+    config = {'name': name, 'url': 'https://forum.example.org/', 'sections': ['Forum-Leaks', 'Forum-Members'],
+              'pause': 0, 'dateFormat': '%d-%m-%y, %I:%M %p', 'utcOffset': 5.5}
+    forum = forums.parse_forum(config)
+    for change in ({'url': 'https://forum.example.org'}, {'sections': []}, {'sections': ['https://other.org/a']},
+                   {'direct': True}, {'click': 'Enter'}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 3},
+                   {'name': 'A b'}, {'frequency': 'daily'}, {'maxThreads': 0}):
+        try:
+            forums.parse_forum({**config, **change})
+        except ValueError:
+            continue
+        raise AssertionError(f'accepted: {change}')
+
+    def listing(last):
+        return f"""<title>Leaks | Example</title><input type="hidden" name="fid" value="7">
+          <table><tr class="inline_row"><td><span id="tid_41"><a href="Thread-One?action=newpost">Smokethread one</a></span></td>
+          <td><span class="lastpost"><span title="{last}">1 hour ago</span> <a href="#">Last Post</a></span></td></tr></table>"""
+
+    def post(uid, date, body):
+        return f"""<div id="post_{uid}"><a href="/member.php?action=profile&amp;uid=9"></a><a href="User-bob"><b>bob</b></a>
+          <span class="post_date">{date}<span class="post_edit">(edited 01-01-20, 01:00 AM)</span></span>
+          <div class="post_body" id="pid_{uid}">{body}<script>x</script></div></div>"""
+
+    first = post(1, '<span title="20-12-26">Yesterday</span>, 04:39 AM',
+                 'smokepost<br>second <a href="https://leak.example.net/x">here</a>')
+    second = post(2, '21-12-26, 05:18 PM', 'smokereply')
+    pages = {'Forum-Leaks': listing('20-12-26, 04:39 AM'), 'Forum-Members': '<title>Login</title>', 'Thread-One': first}
+    asked = []
+
+    def fetch(_, url):
+        asked.append(url.removeprefix(config['url']))
+        return pages.get(asked[-1], ''), ''
+
+    uuid = Tracker.create_tracker('word', 'smokepost', ail_users.get_user_org('admin@admin.test'), 'admin@admin.test', 1)
+    titled = Tracker.create_tracker('word', 'smokethread', ail_users.get_user_org('admin@admin.test'), 'admin@admin.test', 1)
+    time.sleep(35)  # the modules read the trackers again every 30 seconds
+    state = forums.State()
+    with mock.patch.object(forums, 'fetch', fetch):
+        assert forums.visit(forum, state) == 1
+
+        def imported():
+            assert Forum(name).exists_post('1'), 'post not imported'
+
+        retry(imported, 60)
+        assert forums.visit(forum, state) == 0 and asked[-1] == 'Forum-Members', 'thread without a new post read again'
+        pages['Forum-Leaks'], pages['Thread-One?page=last'] = listing('21-12-26, 05:18 PM'), first + second
+        assert forums.visit(forum, state) == 1 and asked[-1] == 'Thread-One?page=last'
+        pages.clear()
+        assert forums.visit(forum, state) is None
+    from lib.objects import ail_objects
+    gid = Forum(name).get_post_global_id('1')
+    obj = ail_objects.get_obj_from_global_id(gid if gid.startswith('post:') else f'post::{gid}')
+    text = obj.get_content()
+    assert 'Smokethread one' in text and 'second here' in text and 'https://leak.example.net/x' in text, text
+    # 04:39 in UTC+5:30
+    assert forums.parse_thread(first, forum)[0]['timestamp'] == 1797721740
+    assert forums.parse_thread(first, forum)[0]['author_id'] == '9'
+
+    def found():
+        for tracker in (uuid, titled):
+            assert 'post' in {o[0] for o in Tracker.Tracker(tracker).get_objs()}, 'the trackers do not see the posts'
+
+    retry(found, 90)
+    for tracker in (uuid, titled):
+        Tracker.Tracker(tracker).delete()
+    print('forums: ok')
+
+
 def capture(url, expected, user_agent):
     from lib import crawlers
     lacus = crawlers.get_lacus()
@@ -373,6 +448,7 @@ test_images()
 test_html_parser()
 test_without_internet()
 test_watch()
+test_forums()
 test_lacus()
 if '--tor' in sys.argv:
     from lib.crawlers import get_default_user_agent
