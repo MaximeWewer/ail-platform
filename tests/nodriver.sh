@@ -1,6 +1,7 @@
 #!/bin/bash
 # Test the nodriver image on local pages, without Internet, as hardened as in Kubernetes.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 image=${NODRIVER_IMAGE:-ail-platform/nodriver:test}
 site=python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
@@ -8,7 +9,7 @@ name=nodriver-smoke
 work=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$name-site" "$name-service" "$name-strict" >/dev/null 2>&1 || true
+    docker rm -f "$name-site" "$name-service" "$name-strict" "$name-forum" "$name-member" >/dev/null 2>&1 || true
     docker network rm "$name" >/dev/null 2>&1 || true
     rm -rf "$work"
 }
@@ -86,6 +87,32 @@ expect "$(cat "$work/5")" '^400$'
 # The cookies of the first visit are kept, and the browser leaves nothing running.
 expect "$(ask "$name-service" "{\"url\": \"$url/ok.html\", \"direct\": true}")" '"status": "ok"'
 expect "$(docker exec "$name-service" sh -c 'ls /tmp/profiles | wc -l; cat /proc/[0-9]*/comm 2>/dev/null | grep -c chrom' | tr '\n' ' ')" '^1 0 '
+
+# The accounts: one login, a session kept between two browsers, and nothing for another site.
+forum="http://$name-forum"
+mkdir "$work/accounts"
+for account in good bad; do
+    printf '%s/\n' "$forum" > "$work/accounts/$account.url"
+    printf 'bob\n' > "$work/accounts/$account.username"
+done
+printf "p\"a'ss</x>\n" > "$work/accounts/good.password"
+printf 'wrong\n' > "$work/accounts/bad.password"
+chmod -R a+rX "$work"
+docker run -d --name "$name-forum" --network "$name" -v "$PWD/tests/forum.py:/forum.py:ro" "$site" python /forum.py >/dev/null
+docker run -d --name "$name-member" --network "$name" --read-only --user 65532:65532 --cap-drop ALL \
+    --security-opt no-new-privileges --tmpfs /tmp:mode=1777,nosuid,nodev -e ALLOW_DIRECT=true \
+    -v "$work/accounts:/accounts:ro" "$image" \
+    --serve 7200 --proxy "socks5://$name-forum:1080" --timeout 45 --accounts /accounts >/dev/null
+member() { ask "$name-member" "{\"url\": \"$1\", \"account\": \"$2\"${3:-}}"; }
+expect "$(member "$forum/a" good)" '"status": "ok".*for the members'
+expect "$(member "$forum/b" good)" '"status": "ok".*for the members'
+expect "$(member "$forum/a" bad)" '"status": "login"'
+expect "$(member "$forum/a" bad)" '"status": "login"'
+expect "$(docker logs "$name-forum" | tr '\n' ' ')" '^login accepted login refused $'
+expect "$(member "$url/ok.html" good)" '^400$'
+expect "$(member "$forum/a" good ', "direct": true')" '^400$'
+expect "$(member "$forum/a" ../good)" '^400$'
+if docker logs "$name-member" 2>&1 | grep -qE "ss</x>|wrong"; then echo "a password is in the logs"; exit 1; fi
 
 # The way out is always an explicit choice.
 if docker run --rm "$image" "$url/ok.html" >/dev/null 2>&1; then echo "no proxy was accepted"; exit 1; fi

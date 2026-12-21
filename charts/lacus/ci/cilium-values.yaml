@@ -3,4 +3,4 @@ networkPolicy: {flavor: cilium}
 tor: {extraConfig: "ExcludeExitNodes {xx}", persistence: {enabled: false}}
 tolerations: [{key: role, value: crawl, effect: NoSchedule}]
 nodeSelector: {role: crawl}
-browser: {enabled: true}
+browser: {enabled: true, accountsSecret: forum-accounts}

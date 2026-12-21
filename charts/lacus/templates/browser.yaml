@@ -45,7 +45,7 @@ spec:
         - name: browser
           image: {{ include "lacus.image" (dict "root" . "image" .Values.browser.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["--serve", "7200", "--proxy", {{ include "lacus.proxyUrl" . | quote }}, "--timeout", {{ .Values.browser.timeout | quote }}]
+          args: ["--serve", "7200", "--proxy", {{ include "lacus.proxyUrl" . | quote }}, "--timeout", {{ .Values.browser.timeout | quote }}{{ if .Values.browser.accountsSecret }}, "--accounts", "/accounts"{{ end }}]
           env:
             - {name: ALLOW_DIRECT, value: {{ .Values.browser.allowDirect | quote }}}
           securityContext:
@@ -65,7 +65,14 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             - {name: shm, mountPath: /dev/shm}
+            {{- if .Values.browser.accountsSecret }}
+            - {name: accounts, mountPath: /accounts, readOnly: true}
+            {{- end }}
       volumes:
+        {{- with .Values.browser.accountsSecret }}
+        - name: accounts
+          secret: {secretName: {{ . }}, defaultMode: 0440}
+        {{- end }}
         - name: tmp
           emptyDir: {sizeLimit: 2Gi}
         - name: shm

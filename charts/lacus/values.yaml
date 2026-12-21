@@ -91,6 +91,8 @@ browser:
     digest: ""
   # -- Let a request ask for a page **without the proxy**: the site then sees the address of your cluster
   allowDirect: false
+  # -- Secret with the accounts of the forums, see [Accounts](#accounts)
+  accountsSecret: ""
   # -- Maximum duration of a page, in seconds
   timeout: 90
   resources:

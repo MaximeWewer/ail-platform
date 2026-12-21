@@ -337,6 +337,19 @@ def test_watch():
     print('watch list: ok')
 
 
+def test_schedules():
+    """A schedule deleted while the crawler reads the list neither stops it nor blocks the others."""
+    from unittest import mock
+    from lib import crawlers
+    scheduler = crawlers.CrawlerScheduler()
+    with mock.patch.object(crawlers, 'get_schedulers_uuid', return_value={'smoke-deleted'}):
+        scheduler.update_queue()
+    crawlers.r_crawler.zadd('scheduler:queue', {'smoke-deleted': 1})
+    scheduler.process_queue()
+    assert crawlers.r_crawler.zscore('scheduler:queue', 'smoke-deleted') is None
+    print('schedules: ok')
+
+
 def test_forums():
     """From the pages of a forum to its posts in AIL, found by a tracker."""
     import forums
@@ -349,7 +362,8 @@ def test_forums():
               'pause': 0, 'dateFormat': '%d-%m-%y, %I:%M %p', 'utcOffset': 5.5}
     forum = forums.parse_forum(config)
     for change in ({'url': 'https://forum.example.org'}, {'sections': []}, {'sections': ['https://other.org/a']},
-                   {'direct': True}, {'click': 'Enter'}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 3},
+                   {'direct': True}, {'click': 'Enter'}, {'account': 'a'},
+                   {'account': 'a', 'via': 'browser', 'direct': True}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 3},
                    {'name': 'A b'}, {'frequency': 'daily'}, {'maxThreads': 0}):
         try:
             forums.parse_forum({**config, **change})
@@ -410,6 +424,20 @@ def test_forums():
     for tracker in (uuid, titled):
         Tracker.Tracker(tracker).delete()
 
+    # The API gives who leaked which types of data, without the data
+    key = {'X-AIL-AUTH': ail_users.get_default_admin_token()}
+    status, _, body = call('/api/v1/forums/announcements?since=1&limit=500', key)
+    mine = [a for a in json.loads(body)['announcements'] if a['forum'] == name]
+    assert status == 200 and len(mine) == 1 and mine[0]['title'] == 'Smokethread one' and mine[0]['author'] == 'bob', mine
+    assert json.loads(call(f'/api/v1/forums/announcements?since={mine[0]["seen"]}', key)[2])['announcements'] == []
+    for query in ('since=x', 'limit=0', 'limit=1000', 'since=nan'):
+        assert call(f'/api/v1/forums/announcements?{query}', key)[0] == 400, query
+    from lib import forums_viewer
+    masked = forums_viewer.mask_announcement(
+        'ACME acme.com 1,250,000 rows 2026 - email, password | bob.x@acme.com;+33 6 12 34 56 78;1980-02-03;192.0.2.7;'
+        '5f4dcc3b5aa765d61d8327deb882cf99;4970 1012 3456 7890')
+    assert masked == ('ACME acme.com 1,250,000 rows 2026 - email, password | [mail];[number];[date];[ip];[hash];[number]'), masked
+
     # The other software: same chain, other pages
     other = forums.parse_forum({'name': f'{name}-bf', 'url': 'https://forum.example.org/', 'sections': ['forums/leaks'],
                                 'engine': 'breachforums', 'via': 'browser', 'direct': True, 'pause': 0})
@@ -429,7 +457,7 @@ def test_forums():
              'threads/some-title-x1y2': article(1).replace('smokebody1', hidden)}
     asked = []
 
-    def browser(url, direct, _):
+    def browser(url, direct, *_):
         asked.append((url.removeprefix(config['url']), direct))
         return (pages.get(asked[-1][0], ''), '') if direct else ('', 'challenge')
 
@@ -554,6 +582,7 @@ test_jwt()
 test_images()
 test_html_parser()
 test_without_internet()
+test_schedules()
 test_watch()
 test_forums()
 test_chats()

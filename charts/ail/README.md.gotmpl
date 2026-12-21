@@ -143,7 +143,7 @@ What was applied, or refused: `kubectl -n ail logs ail-0 -c watch`.
 
 ## Forums
 
-AIL has a **Forums** page, but its public code has no crawler for it. With `forums.enabled: true`, a container reads the forums of `watch.list.forums` and fills it: sections, threads, posts and authors. The trackers then search every post. Only **what anybody can read**: no account, no image, no attachment.
+AIL has a **Forums** page, but its public code has no crawler for it. With `forums.enabled: true`, a container reads the forums of `watch.list.forums` and fills it: sections, threads, posts and authors. The trackers then search every post. **What anybody can read**, or a member with `account`. No image, no attachment, and nothing is ever written on a forum.
 
 | Key | Content |
 | --- | --- |
@@ -156,6 +156,7 @@ AIL has a **Forums** page, but its public code has no crawler for it. With `foru
 | `utcOffset` | Hours between the clock of the forum and UTC, 0 by default. The bottom of the page often shows the time |
 | `via` | `lacus` (default), or `browser` for a forum that checks its visitors: needs `browser.enabled` in the chart `lacus` |
 | `click` | With `via: browser`, exact text of a button to press before the site opens, such as `Enter` |
+| `account` | With `via: browser`, name of an account of the Secret `browser.accountsSecret` of the chart `lacus`. MyBB only, never with `direct` |
 | `direct` | With `via: browser`, go **without the proxy** when it fails, until the end of the visit. Also needs `browser.allowDirect` |
 
 - A new thread is read from its first page, then only its last page when it has new posts: a long thread is not complete.

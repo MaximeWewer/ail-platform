@@ -4,7 +4,7 @@
     launcher.py forums --once <file>    read each of them once
 
 AIL has the pages and the importer of this view, but its public code has no crawler for them. This one reads the
-pages that anybody can see: no account, no attachment, no image. MyBB, and the software of the last BreachForums.
+pages that anybody can see, or a member with `account`: no message, no attachment, no image. MyBB, and the software of the last BreachForums.
 
 A section lists its threads with the date of their last post. A new thread is read from its first page, a thread
 with new posts from its last one, the others are left alone. The first post starts with the title of its thread,
@@ -28,8 +28,9 @@ import yaml
 from bs4 import BeautifulSoup, Comment
 
 KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', 'utcOffset', 'maxThreads', 'pause',
-        'click', 'engine'}
+        'click', 'engine', 'account'}
 CAPTURE_TIMEOUT = 180
+ANNOUNCEMENTS = 5000  # last new threads kept for the API
 RETRY = 3600  # seconds, after a forum that did not answer
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
 
@@ -43,7 +44,7 @@ def parse_forum(item):
     if set(item) - KEYS:
         raise ValueError(f'unknown key {", ".join(sorted(set(item) - KEYS))}')
     forum = {'frequency': '6h', 'via': 'lacus', 'direct': False, 'dateFormat': '%m-%d-%Y, %I:%M %p', 'utcOffset': 0,
-             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', **item}
+             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', 'account': '', **item}
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', str(forum.get('name'))):
         raise ValueError('name: lower case letters, digits and hyphens')
     parts = urllib.parse.urlsplit(str(forum.get('url')))
@@ -64,6 +65,8 @@ def parse_forum(item):
         raise ValueError('via is lacus or browser')
     if not isinstance(forum['direct'], bool) or (forum['direct'] and forum['via'] != 'browser'):
         raise ValueError('direct is true or false, with via: browser')
+    if not isinstance(forum['account'], str) or (forum['account'] and (forum['via'] != 'browser' or forum['direct'])):
+        raise ValueError('account: the name of an account, with via: browser and without direct')
     if not isinstance(forum['click'], str) or (forum['click'] and forum['via'] != 'browser'):
         raise ValueError('click: the text of a button, with via: browser')
     if not isinstance(forum['utcOffset'], (int, float)) or not -12 <= forum['utcOffset'] <= 14:
@@ -284,10 +287,10 @@ def from_lacus(url):
     return page, '' if page else str(result.get('error') or 'empty page').split('\n')[0][:200]
 
 
-def from_browser(url, direct, click=''):
+def from_browser(url, direct, click='', account=''):
     request = urllib.request.Request(
         os.environ['FORUMS_BROWSER_URL'].rstrip('/') + '/capture',
-        data=json.dumps({'url': url, 'direct': direct, 'click': click}).encode(), headers={'Content-Type': 'application/json'})
+        data=json.dumps({'url': url, 'direct': direct, 'click': click, 'account': account}).encode(), headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=CAPTURE_TIMEOUT * 2) as response:
         result = json.load(response)
     if result.get('status') == 'ok':
@@ -301,7 +304,7 @@ def fetch(forum, url):
         if forum['via'] == 'lacus':
             return from_lacus(url)
         if not forum.get('refused'):
-            page, error = from_browser(url, False, forum['click'])
+            page, error = from_browser(url, False, forum['click'], forum['account'])
             if page or not forum['direct']:
                 return page, error
             log(f'{forum["name"]}: {error} through the proxy, going on without it')
@@ -337,6 +340,13 @@ class State:
 
     def read(self, group, name, last):
         self.db.hset(f'{self.prefix}:last:{group}', name, last or 0)
+
+    def announce(self, forum, section, thread, post):
+        """Keep the start of a new thread for the API, see patches/0014."""
+        entry = {'forum': forum['name'], 'section': section['name'], 'thread': thread['id'], 'title': thread['title'],
+                 'url': thread['url'], 'author': post['author'], 'timestamp': post['timestamp'], 'text': post['text'][:8000]}
+        self.db.zadd('forum:announcements', {json.dumps(entry, ensure_ascii=False, sort_keys=True): time.time()})
+        self.db.zremrangebyrank('forum:announcements', 0, -ANNOUNCEMENTS - 1)
 
     def next_visit(self, name):
         return float(self.db.hget(f'{self.prefix}:next', name) or 0)
@@ -396,6 +406,7 @@ def visit(forum, state):
             pause(forum)
             continue
         if is_new:
+            state.announce(forum, section, thread, posts[0])
             posts[0]['text'] = f'{thread["title"]}\n\n{posts[0]["text"]}'
         undated += sum(post['timestamp'] is None for post in posts)
         posts = [p for p in posts if p['timestamp'] is not None and p['text'] and not known_post(forum, p['id'])]

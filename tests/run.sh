@@ -32,6 +32,6 @@ compose exec -T workers /usr/bin/python3 -W ignore - "$@" < tests/smoke.py
 
 # Every module must stay up.
 sleep 30
-if compose logs --no-log-prefix workers | grep -E '^\[launcher\] .* exited with'; then
+if compose logs --no-log-prefix workers | grep -B 25 -E '^\[launcher\] .* exited with'; then
     echo "some modules stopped"; exit 1
 fi

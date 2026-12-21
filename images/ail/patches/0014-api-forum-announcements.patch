@@ -1,0 +1,114 @@
+diff --git a/var/www/blueprints/api_rest.py b/var/www/blueprints/api_rest.py
+--- a/var/www/blueprints/api_rest.py
++++ b/var/www/blueprints/api_rest.py
+@@ -29,6 +29,7 @@
+ from lib import Investigations
+ from lib import Tag
+ from lib import Tracker
++from lib import forums_viewer
+ 
+ from lib.objects import ail_objects
+ from lib.objects import Domains
+@@ -411,7 +412,7 @@
+ # # # # # # # # # # # # # # #     TRACKERS     # # # # # # # # # # # # # # # # # #
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+ 
+-# The only endpoint open to read_only users: their API key can do nothing else.
++# With the announcements of the forums, the only endpoint open to the API key of a read_only user.
+ @api_rest.route("api/v1/trackers/matches", methods=['GET'])
+ @token_required('read_only')
+ def v1_trackers_matches():
+@@ -423,6 +424,13 @@
+     for match in r[0].get('matches', []):
+         obj = match['obj']
+         obj['url'] = ail_objects.get_object_link(obj['type'], obj['subtype'], obj['id'])
++    return create_json_response(r[0], r[1])
++
++# Open to read_only users too, who already see the forums in the interface.
++@api_rest.route("api/v1/forums/announcements", methods=['GET'])
++@token_required('read_only')
++def v1_forums_announcements():
++    r = forums_viewer.api_get_announcements(since=request.args.get('since'), limit=request.args.get('limit'))
+     return create_json_response(r[0], r[1])
+ 
+ # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+diff --git a/bin/lib/forums_viewer.py b/bin/lib/forums_viewer.py
+--- a/bin/lib/forums_viewer.py
++++ b/bin/lib/forums_viewer.py
+@@ -6,6 +6,8 @@
+ 
+ """
+ import magic
++import json
++import re
+ import os
+ import sys
+ import time
+@@ -22,6 +24,7 @@
+ ##################################
+ # Import Project packages
+ ##################################
++from lib.ConfigLoader import ConfigLoader
+ from lib.ail_core import unpack_obj_global_id
+ from lib import ail_core
+ # from lib.ConfigLoader import ConfigLoader
+@@ -1112,3 +1115,40 @@
+ 
+ if __name__ == '__main__':
+     pass
++
++
++# # # # ANNOUNCEMENTS # # # #
++
++# What a sample of leaked data is made of: the type is kept, never the value.
++ANNOUNCEMENT_MASKS = (
++    ('[mail]', re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')),
++    ('[hash]', re.compile(r'\$2[aby]?\$\d\d\$[./\w]{20,}|\b[0-9a-fA-F]{32,}\b')),
++    ('[ip]', re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')),
++    ('[iban]', re.compile(r'\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\b')),
++    ('[date]', re.compile(r'\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})\b')),
++    ('[number]', re.compile(r'(?<![\w,.])\+?\d(?:[ .()/-]?\d){7,}(?![\w,])')),
++)
++
++
++def mask_announcement(text):
++    for name, regex in ANNOUNCEMENT_MASKS:
++        text = regex.sub(name, text)
++    return text
++
++
++def api_get_announcements(since=None, limit=None):
++    """First post of the new threads, oldest first, kept by the reader of the forums."""
++    try:
++        since = float(since) if since else 0
++        limit = int(limit) if limit else 100
++    except ValueError:
++        return {'status': 'error', 'reason': 'Invalid since or limit'}, 400
++    if not 1 <= limit <= 500 or not 0 <= since < 1e11:
++        return {'status': 'error', 'reason': 'Invalid since or limit, limit is 500 at most'}, 400
++    db = ConfigLoader().get_db_conn('Kvrocks_DB')
++    results = []
++    for entry, score in db.zrangebyscore('forum:announcements', f'({since}', '+inf', start=0, num=limit, withscores=True):
++        entry = json.loads(entry)
++        entry['text'], entry['title'] = mask_announcement(entry['text']), mask_announcement(entry['title'])
++        results.append({**entry, 'seen': score})
++    return {'announcements': results}, 200
+diff --git a/doc/api.md b/doc/api.md
+--- a/doc/api.md
++++ b/doc/api.md
+@@ -1023,6 +1023,15 @@
+ }
+ ```
+ 
++### List the new threads of the forums: `api/v1/forums/announcements`
++
++First post of each new thread, as read by `launcher.py forums`, oldest first. The mail addresses, phone and card numbers, dates, IP addresses and hashes are masked: the types of the data are readable, not the data.
++
++**Method**: `GET`, open to the `read_only` role
++
++- `since`: Unix time, only what was read after it. Use the last `seen` received
++- `limit`: 100 by default, 500 at most
++
+ ## Domain
+ 
+ 

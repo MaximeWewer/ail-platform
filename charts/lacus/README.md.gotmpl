@@ -36,6 +36,22 @@ Some sites show a page that checks the browser before the real one, and Lacus st
 - It is as isolated as Lacus: same proxy, same `runtimeClassName`, only the namespace of AIL reaches it.
 - Some sites refuse every visitor from Tor. `browser.allowDirect: true` lets a request leave **without the proxy**, on ports 80 and 443 only, and never to `networkPolicy.blockedRanges`. The site then sees the address of your cluster: off by default, and each forum must also ask for it with `direct: true`.
 
+### Accounts
+
+Some MyBB forums only open to their members. `browser.accountsSecret` names a Secret, in the namespace of this chart, with three keys for each account:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata: {name: forum-accounts, namespace: lacus}
+stringData:
+  example-forum.url: https://forum.example.org/   # the only site that receives the account
+  example-forum.username: name
+  example-forum.password: password
+```
+
+A forum then asks for it with `account: example-forum`. The browser logs in once and keeps the session until it restarts. It never writes on the forum, and an account never leaves without the proxy. After a refusal, it does not try again before a restart: check the account by hand first. The pages of a hostile site run in the same container: use an account and a password that serve nowhere else.
+
 ## gVisor
 
 `runtimeClassName: gvisor` runs the whole pod in a gVisor sandbox. The charts are tested this way before each release of the images. The node needs `runsc` and `containerd-shim-runsc-v1`, and this containerd 2 configuration:
