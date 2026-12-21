@@ -347,6 +347,13 @@ def test_schedules():
     crawlers.r_crawler.zadd('scheduler:queue', {'smoke-deleted': 1})
     scheduler.process_queue()
     assert crawlers.r_crawler.zscore('scheduler:queue', 'smoke-deleted') is None
+    # Same for a capture whose task was deleted with its schedule: the running crawler has to drop it
+    crawlers.r_crawler.zadd('crawler:captures', {'smoke-orphan': 1})
+    crawlers.r_cache.zadd('crawler:captures', {'smoke-orphan': 0})
+
+    def orphan_is_gone():
+        assert crawlers.r_crawler.zscore('crawler:captures', 'smoke-orphan') is None
+    retry(orphan_is_gone, 60)
     print('schedules: ok')
 
 
@@ -434,9 +441,9 @@ def test_forums():
         assert call(f'/api/v1/forums/announcements?{query}', key)[0] == 400, query
     from lib import forums_viewer
     masked = forums_viewer.mask_announcement(
-        'ACME acme.com 1,250,000 rows 2026 - email, password | bob.x@acme.com;+33 6 12 34 56 78;1980-02-03;192.0.2.7;'
-        '5f4dcc3b5aa765d61d8327deb882cf99;4970 1012 3456 7890')
-    assert masked == ('ACME acme.com 1,250,000 rows 2026 - email, password | [mail];[number];[date];[ip];[hash];[number]'), masked
+        'ACME acme.com 1,250,000 rows, 2.500.000 lines 2026 - email, password | bob.x@acme.com;+33 6 12 34 56 78;1980-02-03;192.0.2.7;'
+        '5f4dcc3b5aa765d61d8327deb882cf99;4970 1012 3456 7890,302 555 4381,NY')
+    assert masked == ('ACME acme.com 1,250,000 rows, 2.500.000 lines 2026 - email, password | [mail];[number];[date];[ip];[hash];[number],[number],NY'), masked
 
     # The other software: same chain, other pages
     other = forums.parse_forum({'name': f'{name}-bf', 'url': 'https://forum.example.org/', 'sections': ['forums/leaks'],

@@ -71,7 +71,7 @@ AIL is fetched at a pinned commit, then [`patches/`](images/ail/patches) is appl
 | `0011-passive-ssh-timeout` | The crawler asks a Passive SSH server about each site, without a time limit: two minutes lost per site when it cannot be reached |
 | `0013-track-forum-posts` | The trackers never look at the posts of the forums |
 | `0014-api-forum-announcements` | `GET /api/v1/forums/announcements` lists the first post of the new threads, with the personal data masked: who claims to have leaked what |
-| `0015-crawler-deleted-schedule` | A schedule deleted at the wrong moment stops the crawler, or stays in the queue and blocks the next ones |
+| `0015-crawler-deleted-schedule` | A schedule deleted at the wrong moment, or during its capture, stops the crawler, or stays in the queue and blocks the next ones |
 
 Differences with a standard AIL:
 

@@ -20,3 +20,16 @@ diff --git a/bin/lib/crawlers.py b/bin/lib/crawlers.py
              meta = schedule.get_meta()
              task_uuid = create_task(meta['url'], depth=meta['depth'], har=meta['har'], screenshot=meta['screenshot'],
                                      javascript=meta['javascript'],
+diff --git a/bin/crawlers/Crawler.py b/bin/crawlers/Crawler.py
+--- a/bin/crawlers/Crawler.py
++++ b/bin/crawlers/Crawler.py
+@@ -200,6 +200,9 @@
+ 
+         # Get CrawlerCapture Object
+         capture = crawlers.get_crawler_capture()
++        if capture and not capture.get_task():  # its schedule was deleted during the capture
++            capture.delete()
++            return None
+         if capture:
+             try:
+                 status = self.lacus.get_capture_status(capture.uuid)
