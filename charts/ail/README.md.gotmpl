@@ -95,6 +95,7 @@ watch:
       telegram:                       # public preview of the channels, without an account
         frequency: 6h
         channels: [example]
+        chats: false                  # true: read as chats by the container `chats`, see below
     forums:                           # read by the container `forums`, see below
       - {name: example-forum, url: https://forum.example.org/, sections: [Forum-Databases], frequency: 6h}
     options:
@@ -121,7 +122,7 @@ watch:
 | --- | --- |
 | `item` | Text of a page, a paste or a file |
 | `title` | Title of a page |
-| `message` | Chat message, from an AIL feeder |
+| `message` | Chat message, see [Chats](#chats) |
 | `post` | Forum post. The first one starts with the title of its thread |
 | `decoded` | File found encoded in an item (base64, hexadecimal...). Only text, except with YARA |
 | `file-name` | Name of a file shared in a chat |
@@ -159,6 +160,17 @@ AIL has a **Forums** page, but its public code has no crawler for it. With `foru
 - A new thread is read from its first page, then only its last page when it has new posts: a long thread is not complete.
 - To search only the posts, use `objects: [post]` in a tracker.
 - Results: `kubectl -n ail logs ail-0 -c forums`, or *Forums > Crawler status > Logs* in AIL.
+
+## Chats
+
+By default, the preview of a Telegram channel is captured like any site: one page, with its last twenty messages or so. A busy channel publishes more than that between two visits, and the rest is lost.
+
+With `chats.enabled: true` and `sources.telegram.chats: true`, a container reads the messages one by one into the **Chats** page of AIL, with their date and the names of the files. It goes back to the last message that it knows, and the trackers search each message. The channels are then no longer captured as pages.
+
+- Still without an account: a private group, or a channel without a preview, cannot be read.
+- `maxPages` (10) limits the pages read at each visit: the log says when messages were left out. `pause` (5) is the average number of seconds between two pages.
+- The first visit reads one page only. The text and the names of the files are kept, not the images nor the files.
+- Results: `kubectl -n ail logs ail-0 -c chats`.
 
 ## Synchronisation with other AIL servers
 

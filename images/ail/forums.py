@@ -31,7 +31,6 @@ KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', '
         'click'}
 CAPTURE_TIMEOUT = 180
 RETRY = 3600  # seconds, after a forum that did not answer
-STATE = 'forum:watch'
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
 
 
@@ -146,10 +145,8 @@ def parse_section(page, url, forum):
     return {'id': fid[1] if fid else None, 'name': name, 'threads': threads}
 
 
-def post_body(post):
-    body = post.find(id=re.compile(r'^pid_\d+$')) or post.find(class_='post_body')
-    if not body:
-        return '', []
+def element_text(body):
+    """Text of an element, line by line, and its links."""
     for comment in body.find_all(string=lambda s: isinstance(s, Comment)):
         comment.extract()
     for element in body.find_all(['script', 'style']):
@@ -161,6 +158,11 @@ def post_body(post):
     # The address behind the text of a link is often the only trace of a leak.
     hidden = [link for link in dict.fromkeys(links) if link not in text]
     return '\n'.join([text.strip(), *hidden]).strip(), links
+
+
+def post_body(post):
+    body = post.find(id=re.compile(r'^pid_\d+$')) or post.find(class_='post_body')
+    return element_text(body) if body else ('', [])
 
 
 def parse_thread(page, forum):
@@ -253,23 +255,24 @@ def log(message):
 
 
 class State:
-    """Date of the last post of each thread, and of the next visit of each forum."""
+    """What was read last in each thread or channel, and the date of the next visits."""
 
-    def __init__(self):
+    def __init__(self, prefix='forum:watch'):
+        self.prefix = prefix
         from lib.ConfigLoader import ConfigLoader
         self.db = ConfigLoader().get_db_conn('Kvrocks_DB')
 
-    def last_post(self, forum, thread):
-        return self.db.hget(f'{STATE}:threads:{forum}', thread)
+    def last(self, group, name):
+        return self.db.hget(f'{self.prefix}:last:{group}', name)
 
-    def thread_read(self, forum, thread, last):
-        self.db.hset(f'{STATE}:threads:{forum}', thread, last or 0)
+    def read(self, group, name, last):
+        self.db.hset(f'{self.prefix}:last:{group}', name, last or 0)
 
-    def next_visit(self, forum):
-        return float(self.db.hget(f'{STATE}:next', forum) or 0)
+    def next_visit(self, name):
+        return float(self.db.hget(f'{self.prefix}:next', name) or 0)
 
-    def visited(self, forum, delay):
-        self.db.hset(f'{STATE}:next', forum, int(time.time() + delay))
+    def visited(self, name, delay):
+        self.db.hset(f'{self.prefix}:next', name, int(time.time() + delay))
 
 
 def queue(result):
@@ -306,7 +309,7 @@ def visit(forum, state):
         answered = True
         section['url'] = url
         for thread in section['threads']:
-            before = state.last_post(forum['name'], thread['id'])
+            before = state.last(forum['name'], thread['id'])
             if thread['id'] in seen or (before is not None and int(before) >= (thread['last'] or 0)):
                 continue
             seen.add(thread['id'])
@@ -331,7 +334,7 @@ def visit(forum, state):
         if posts:
             queue(to_feeder(forum, section, thread, posts))
             found += len(posts)
-        state.thread_read(forum['name'], thread['id'], thread['last'])
+        state.read(forum['name'], thread['id'], thread['last'])
         pause(forum)
     late = max(0, len(todo) - forum['maxThreads'])
     log(f'{forum["name"]}: {found} new posts in {min(len(todo), forum["maxThreads"])} threads'
@@ -340,31 +343,35 @@ def visit(forum, state):
     return found
 
 
-def follow(path, once=False):
-    state = State()
+def follow(path, load, visit, state, once=False):
+    """Visit what the list asks for, when it is due. The list is read again each time."""
     while True:
         try:
-            forums = load(path)
+            sites = load(path)
         except (OSError, ValueError, yaml.YAMLError) as e:  # `watch` gives the details
-            log(f'list refused: {e}')
-            forums = []
-        for forum in forums:
-            if not once and state.next_visit(forum['name']) > time.time():
+            print(f'list refused: {e}', flush=True)
+            sites = []
+        for site in sites:
+            if not once and state.next_visit(site['name']) > time.time():
                 continue
             try:
-                found = visit(forum, state)
+                found = visit(site, state)
             except Exception:
                 traceback.print_exc()
                 found = None
-            state.visited(forum['name'], min(RETRY, forum['hours'] * 3600) if found is None else forum['hours'] * 3600)
+            state.visited(site['name'], min(RETRY, site['hours'] * 3600) if found is None else site['hours'] * 3600)
         if once:
             return
         time.sleep(30)
 
 
-def main(args):
+def run(args, usage, load, visit, prefix):
     mode, path = args if len(args) == 2 else ('', args[0])
     if mode not in ('', '--once'):
-        sys.exit(__doc__)
+        sys.exit(usage)
     sys.path.append(os.environ['AIL_BIN'])
-    follow(path, once=mode == '--once')
+    follow(path, load, visit, State(prefix), once=mode == '--once')
+
+
+def main(args):
+    run(args, __doc__, load, visit, 'forum:watch')

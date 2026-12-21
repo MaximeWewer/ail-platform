@@ -1,0 +1,3 @@
+# expect: chats.enabled needs watch.enabled
+secret: {existingSecret: ail-secrets}
+chats: {enabled: true}

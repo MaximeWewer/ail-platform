@@ -6,6 +6,7 @@
 !ail/launcher.py
 !ail/watch.py
 !ail/forums.py
+!ail/chats.py
 !lacus/build
 !tor/torrc
 !nodriver/capture.py

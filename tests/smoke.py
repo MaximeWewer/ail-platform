@@ -311,6 +311,8 @@ def test_watch():
     first = apply('{searches: {domains: [example.com], texts: [srv-1]}, sources: {sites: ["https://www.example.org/"]}}')
     assert set(first[0]) == {'domain example.com', 'text srv-1'} and len(first[1]) == 1
     assert not SSHKeys.is_passive_ssh_enabled() and crawlers.is_onion_filter_enabled(cache=False)
+    chatted = apply('{searches: {domains: [example.com]}, sources: {telegram: {frequency: 6h, chats: true, channels: [example]}}}')
+    assert not chatted[1], 'a channel is read twice'
     second = apply('{searches: {domains: [example.com]}, sources: {telegram: {frequency: 6h, channels: [example]}}}')
     assert second[0] == {'domain example.com': first[0]['domain example.com']}
     assert list(second[1]) == ['https://t.me/s/example'] and ail_core.is_valid_uuid_v4(second[1]['https://t.me/s/example'])
@@ -410,6 +412,68 @@ def test_forums():
     print('forums: ok')
 
 
+def test_chats():
+    """From the preview of a channel to its messages in AIL, found by a tracker."""
+    import chats
+    import forums
+    from unittest import mock
+    from lib import Tracker
+    from lib.objects.Chats import Chat
+
+    name = f'Smoke{uuid4().hex[:8]}'
+    config = {'channels': [name], 'frequency': '6h', 'chats': True, 'pause': 0, 'maxPages': 3}
+    channel, = chats.parse_channels(config)
+    assert chats.parse_channels({'channels': [name]}) == []
+    for change in ({'channels': ['a b']}, {'channels': [name, name.lower()]}, {'frequency': 'x'}, {'maxPages': 0},
+                   {'chats': 'yes'}, {'chats': False}):
+        try:
+            chats.parse_channels({**config, **change})
+        except ValueError:
+            continue
+        raise AssertionError(f'accepted: {change}')
+
+    def page(first, last):
+        return '<div class="tgme_channel_info_header_title">Smoke channel</div>' + ''.join(
+            f"""<div class="tgme_widget_message" data-post="{name}/{i}"><div class="js-message_reply_text">quoted</div>
+            <div class="tgme_widget_message_text js-message_text">smokechat{i}<br><a href="https://leak.example.net/{i}">get</a>
+            </div><div class="tgme_widget_message_document_title">dump{i}.zip</div><a class="tgme_widget_message_date">
+            <time datetime="2026-12-20T10:00:{i:02d}+00:00">10:00</time></a></div>""" for i in range(first, last + 1))
+
+    posts, asked, queued = [10], [], []
+
+    def fetch(_, url):
+        asked.append(url.partition('?')[2])
+        before = int(asked[-1].removeprefix('before=') or posts[0] + 1)
+        return (page(max(1, before - 5), before - 1) if posts[0] else ''), ''
+
+    uuid = Tracker.create_tracker('word', 'smokechat8', ail_users.get_user_org('admin@admin.test'), 'admin@admin.test', 1)
+    time.sleep(35)  # the modules read the trackers again every 30 seconds
+    state = forums.State(f'test:{name}')
+    with mock.patch.object(forums, 'fetch', fetch):
+        assert chats.visit(channel, state) == 5 and asked == [''], 'the first visit reads one page'
+        assert chats.visit(channel, state) == 0
+        with mock.patch.object(forums, 'queue', queued.append):
+            posts[0] = 22
+            asked.clear()
+            assert chats.visit(channel, state) == 12 and asked == ['', 'before=18', 'before=13']
+            assert [m['meta']['id'] for m in queued] == list(range(11, 23)), 'lost or repeated messages'
+            posts[0] = 0
+            assert chats.visit(channel, state) is None and state.last('telegram', name.lower()) == '22'
+    message = chats.parse_page(page(7, 7))['messages'][0]
+    assert message['text'] == 'smokechat7\nget\nhttps://leak.example.net/7\ndump7.zip', message
+    assert message['timestamp'] == 1797760807
+
+    def found():
+        objs = [o for o in Tracker.Tracker(uuid).get_objs() if o[0] == 'message']
+        assert len(objs) == 1, f'the tracker found {objs}'
+        instance = objs[0][2].split('/')[0]
+        assert Chat(name.lower(), instance).get_name() == 'Smoke channel'
+
+    retry(found, 90)
+    Tracker.Tracker(uuid).delete()
+    print('chats: ok')
+
+
 def capture(url, expected, user_agent):
     from lib import crawlers
     lacus = crawlers.get_lacus()
@@ -449,6 +513,7 @@ test_html_parser()
 test_without_internet()
 test_watch()
 test_forums()
+test_chats()
 test_lacus()
 if '--tor' in sys.argv:
     from lib.crawlers import get_default_user_agent

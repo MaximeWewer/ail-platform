@@ -157,6 +157,13 @@ forums:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 1Gi}
 
+# Reads the Telegram channels of the watch list as chats, message by message, see [Chats](#chats)
+chats:
+  enabled: false
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
 ingress:
   enabled: false
   className: ""

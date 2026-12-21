@@ -1,0 +1,3 @@
+# expect: watch.list.forums needs forums.enabled
+secret: {existingSecret: ail-secrets}
+watch: {enabled: true, list: {forums: [{name: example}]}}

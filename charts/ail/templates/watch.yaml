@@ -1,5 +1,11 @@
 {{- with .Values.watch }}
 {{- if and .enabled (not .existingConfigMap) }}
+{{- if and (dig "sources" "telegram" "chats" false .list) (not $.Values.chats.enabled) }}
+{{- fail "sources.telegram.chats needs chats.enabled: nothing would read the channels" }}
+{{- end }}
+{{- if and (dig "forums" list .list) (not $.Values.forums.enabled) }}
+{{- fail "watch.list.forums needs forums.enabled: nothing would read them" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:

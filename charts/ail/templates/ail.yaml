@@ -143,20 +143,23 @@ spec:
             - {name: watch, mountPath: /watch, readOnly: true}
         {{- end }}
         {{- end }}
-        {{- with .Values.forums }}
+        {{- range $reader := list "forums" "chats" }}
+        {{- with index $.Values $reader }}
         {{- if .enabled }}
         {{- if not $.Values.watch.enabled }}
-        {{- fail "forums.enabled needs watch.enabled: the forums are in the watch list" }}
+        {{- fail (printf "%s.enabled needs watch.enabled: they are in the watch list" $reader) }}
         {{- end }}
-        - name: forums
+        - name: {{ $reader }}
           image: {{ $image }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
-          args: ["forums", "/watch/watch.yaml"]
+          args: [{{ $reader }}, "/watch/watch.yaml"]
           securityContext:
             {{- toYaml $.Values.securityContext | nindent 12 }}
+          {{- with .browserUrl }}
           env:
             - name: FORUMS_BROWSER_URL
-              value: {{ .browserUrl | quote }}
+              value: {{ . | quote }}
+          {{- end }}
           resources:
             {{- toYaml .resources | nindent 12 }}
           volumeMounts:
@@ -164,6 +167,7 @@ spec:
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
             - {name: watch, mountPath: /watch, readOnly: true}
+        {{- end }}
         {{- end }}
         {{- end }}
       volumes:

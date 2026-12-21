@@ -22,6 +22,7 @@ import uuid
 import yaml
 import yara
 
+from chats import KEYS as TELEGRAM_KEYS, parse_channels
 from forums import parse_forum
 
 OWNER = 'admin@admin.test'  # created by `launcher.py init`
@@ -132,14 +133,14 @@ class Watch:
     def __init__(self, path):
         with open(path) as f:
             data = yaml.safe_load(f) or {}
-        self.errors, self.trackers, self.sources, self.forums = [], {}, {}, {}
+        self.errors, self.trackers, self.sources, self.forums, self.channels = [], {}, {}, {}, []
         self.check_keys(data, {'searches', 'trackers', 'sources', 'forums', 'options'}, 'file')
         self.load_options(data.get('options') or {})
         self.load_searches(data.get('searches') or {})
         self.load_trackers(data.get('trackers') or [])
         self.load_sources(data.get('sources') or {})
         self.load_forums(data.get('forums') or [])
-        if not self.trackers or not self.sources:
+        if not self.trackers or not (self.sources or self.channels):
             self.errors.append('no search or no source: an empty list is taken for a mistake')
         if self.errors:
             raise ValueError('\n'.join(['list refused, AIL is unchanged:', *self.errors]))
@@ -184,11 +185,15 @@ class Watch:
     def load_sources(self, sources):
         self.check_keys(sources, {'sites', 'telegram'}, 'sources')
         telegram = sources.get('telegram') or {}
-        self.check_keys(telegram, {'frequency', 'channels'}, 'telegram')
+        self.check_keys(telegram, TELEGRAM_KEYS, 'telegram')
+        try:
+            self.channels = parse_channels(telegram)
+        except (ValueError, TypeError) as e:
+            self.errors.append(f'telegram: {e}')
         # The public preview of a channel: no account, no attachment.
         entries = [*(sources.get('sites') or []), *(
             {'url': f'https://t.me/s/{name}', 'frequency': telegram.get('frequency', 'daily')}
-            for name in telegram.get('channels') or [])]
+            for name in telegram.get('channels') or [] if not telegram.get('chats'))]
         for item in entries:
             item = {'url': item} if isinstance(item, str) else item
             try:
@@ -321,7 +326,8 @@ def apply(path):
     apply_options(watch)
     apply_trackers(watch)
     apply_sources(watch)
-    return f'{len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums'
+    return f'{len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums, ' \
+           f'{len(watch.channels)} channels'
 
 
 def follow(path):
@@ -350,7 +356,8 @@ def main(args):
     try:
         if mode == '--check':
             watch = Watch(path)
-            print(f'valid: {len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums')
+            print(f'valid: {len(watch.trackers)} trackers, {len(watch.sources)} sources, {len(watch.forums)} forums, '
+                  f'{len(watch.channels)} channels')
             return
         sys.path.append(os.environ['AIL_BIN'])
         if mode == '--once':
