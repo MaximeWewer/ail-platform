@@ -2,7 +2,7 @@
 
 Hardened container images and Helm charts for the [AIL framework](https://github.com/ail-project/ail-framework), which collects and analyses leaks, and [Lacus](https://github.com/ail-project/lacus), its crawler.
 
-- **Distroless and non-root**: no shell, package manager, pip or compiler in the images.
+- **Distroless and non-root**: no shell, package manager, pip or compiler in the images. Only `nodriver` keeps a Debian base, for its X server.
 - No Linux capability, works with a read-only root filesystem.
 - Sources, Python packages, web assets and base images are pinned by hash.
 - No default password.
@@ -17,6 +17,7 @@ This is not an official project of AIL.
 | `ghcr.io/maximewewer/lacus-web` | Lacus: API |
 | `ghcr.io/maximewewer/lacus-capture` | Lacus: capture manager, with Chromium and Firefox |
 | `ghcr.io/maximewewer/tor` | Tor client |
+| `ghcr.io/maximewewer/nodriver` | [nodriver](https://github.com/ultrafunkamsterdam/nodriver) (AGPL-3.0) and Chromium in a virtual screen: reads the pages that check the browser first. The proxy, or its absence, is always explicit |
 
 They are released together, under the same version. amd64 only.
 

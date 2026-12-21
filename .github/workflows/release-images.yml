@@ -1,6 +1,6 @@
 name: release images
 
-# Manually triggered. The four images share one CalVer version, YYYY.M.X: they
+# Manually triggered. The five images share one CalVer version, YYYY.M.X: they
 # are built, pushed by digest, tested together, then tagged <version> and
 # latest, attested, and published in a GitHub Release that creates the
 # v<version> tag. Nothing is tagged when the test fails.
@@ -78,6 +78,7 @@ jobs:
           - { name: lacus-web, dir: lacus, target: web }
           - { name: lacus-capture, dir: lacus, target: capture }
           - { name: tor, dir: tor, target: "" }
+          - { name: nodriver, dir: nodriver, target: "" }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -122,7 +123,7 @@ jobs:
           retention-days: 1
 
   # test: the whole stack, with a fake leak and captures through Tor.
-  # test-sync: two AIL servers. test-kind: the charts, in Kubernetes.
+  # test-nodriver: local pages. test-sync: two AIL servers. test-kind: the charts, in Kubernetes.
   test:
     name: ${{ matrix.target }}
     needs: build
@@ -132,7 +133,7 @@ jobs:
       packages: read
     strategy:
       matrix:
-        target: [test, test-sync, test-kind]
+        target: [test, test-nodriver, test-sync, test-kind]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -178,7 +179,7 @@ jobs:
       attestations: write
     strategy:
       matrix:
-        name: [ail-framework, lacus-web, lacus-capture, tor]
+        name: [ail-framework, lacus-web, lacus-capture, tor, nodriver]
     env:
       IMAGE: ghcr.io/maximewewer/${{ matrix.name }}
     steps:

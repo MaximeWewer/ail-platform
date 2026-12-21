@@ -7,3 +7,5 @@
 !ail/watch.py
 !lacus/build
 !tor/torrc
+!nodriver/capture.py
+!nodriver/requirements.txt
