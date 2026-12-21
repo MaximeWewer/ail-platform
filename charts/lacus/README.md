@@ -31,7 +31,7 @@ Lacus opens hostile pages, so the chart assumes that its browser will be comprom
 
 ## Browser
 
-Some sites show a page that checks the browser before the real one, and Lacus stops there. `browser.enabled: true` adds a browser that can pass some of these checks: the box of Cloudflare, the pages that only ask to wait (DDoS-Guard, Anubis) and the button of a site. Not the captchas with images or text to copy. It reads one page at a time, and AIL only uses it for the forums that ask for it (`via: browser`).
+Some sites show a page that checks the browser before the real one, and Lacus stops there. `browser.enabled: true` adds a browser that can pass some of these checks: the boxes of Cloudflare and ALTCHA, the pages that only ask to wait (DDoS-Guard, Anubis) and the button of a site. Not the captchas with images or text to copy. It reads one page at a time, and AIL only uses it for the forums that ask for it (`via: browser`).
 
 - It is as isolated as Lacus: same proxy, same `runtimeClassName`, only the namespace of AIL reaches it.
 - Some sites refuse every visitor from Tor. `browser.allowDirect: true` lets a request leave **without the proxy**, on ports 80 and 443 only, and never to `networkPolicy.blockedRanges`. The site then sees the address of your cluster: off by default, and each forum must also ask for it with `direct: true`.

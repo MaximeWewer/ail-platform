@@ -19,7 +19,9 @@ echo "<title>Forum</title><p id=p>before</p><script>p.textContent='after '+(navi
 echo "<title>Just a moment...</title><script>window._cf_chl_opt={}</script>$filler" > "$work/challenge.html"
 echo "<title>Attention Required! | Cloudflare</title>$filler" > "$work/blocked.html"
 echo "<title>DDoS-Guard</title><script>setTimeout(()=>location='ok.html',5000)</script>$filler" > "$work/wait.html"
-echo "<title>Forum</title><button onclick=\"location='ok.html'\">Verify Humanity</button>$filler" > "$work/button.html"
+echo "<title>Forum</title><script>if(document.cookie.includes('b=1'))location='ok.html'</script><button onclick=\"document.cookie='b=1';location='ok.html'\">Verify Humanity</button>$filler" > "$work/button.html"
+echo "<title>Forum | Verify Humanity</title><script>if(document.cookie.includes('a=1'))location='ok.html'</script><altcha-widget><input type=checkbox onclick=\"document.cookie='a=1';setTimeout(()=>location='ok.html',500)\"></altcha-widget>$filler" > "$work/altcha.html"
+echo "<title>Forum - Login</title><input type=password><altcha-widget><input type=checkbox></altcha-widget>$filler" > "$work/form.html"
 chmod -R a+rX "$work"
 
 docker network create --internal "$name" >/dev/null
@@ -39,9 +41,12 @@ url="http://$name-site"
 capture --direct --timeout 30 "$url/ok.html" > "$work/1" &
 capture --direct --timeout 6 "$url/challenge.html" "$url/blocked.html" > "$work/2" &
 capture --direct --timeout 30 --click "verify humanity" "$url/wait.html" "$url/button.html" > "$work/6" &
+capture --direct --timeout 30 "$url/altcha.html" "$url/form.html" > "$work/7" &
 wait
 expect "$(sed -n 1p "$work/6")" '"status": "ok", "clicks": 0.*after browser'
 expect "$(sed -n 2p "$work/6")" '"status": "ok", "clicks": 1.*after browser'
+expect "$(sed -n 1p "$work/7")" '"status": "ok", "clicks": 1.*after browser'
+expect "$(sed -n 2p "$work/7")" '"status": "ok", "clicks": 0.*Login'
 expect "$(cat "$work/1")" '"status": "ok".*after browser'
 expect "$(sed -n 1p "$work/2")" '"status": "challenge"'
 expect "$(sed -n 2p "$work/2")" '"status": "blocked"'

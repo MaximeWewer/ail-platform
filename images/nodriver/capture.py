@@ -11,7 +11,7 @@ For the pages that Lacus cannot read because they check the browser first. The t
 returned, never its images. "status" is one of:
 
     ok          the page itself
-    challenge   the check was not passed before --timeout. The box of Cloudflare is ticked, the pages that only
+    challenge   the check was not passed before --timeout. The boxes of Cloudflare and ALTCHA are ticked, the pages that only
                 ask to wait are waited for, and --click names the button of a site that has its own
     blocked     the site refuses this address: another browser changes nothing
     error       no answer
@@ -37,6 +37,14 @@ CHALLENGE = re.compile(r'<title>\s*Just a moment|_cf_chl_opt', re.I)
 # Pages that let the browser in by themselves: DDoS-Guard, Anubis and the like.
 WAITING = re.compile(r"<title>\s*(DDoS-Guard|Making sure you(?:'|&#39;|&#x27;|’)re not a bot|Checking your browser)"
                      r'|id="anubis_challenge"', re.I)
+# A page that only holds the box of ALTCHA. The same box in a form of the site is not a check at the door.
+ALTCHA = re.compile(r'<title>[^<]*(?:verif|human|robot|security check)[^<]*</title>.*<altcha-widget', re.I | re.S)
+TICK_ALTCHA = """(() => {
+    const box = document.querySelector('altcha-widget input[type=checkbox]');
+    if (!box || box.checked) return false;
+    box.click();
+    return true;
+})()"""
 BLOCKED = re.compile(r'<title>\s*(Attention Required! \| Cloudflare|Access denied)|you have been blocked', re.I)
 NET_ERROR = re.compile(r'\bERR_[A-Z0-9_]+')
 SIZE = (1280, 900)
@@ -60,12 +68,12 @@ def classify(html, address=''):
         return 'error'
     if BLOCKED.search(html):
         return 'blocked'
-    if CHALLENGE.search(html) or WAITING.search(html):
+    if CHALLENGE.search(html) or WAITING.search(html) or ALTCHA.search(html):
         return 'challenge'
     return 'ok' if len(html) > 200 else 'error'
 
 
-def browser_args(proxy):
+def browser_args(proxy, url=''):
     args = [f'--window-size={SIZE[0]},{SIZE[1]}', '--disable-dev-shm-usage', '--disable-gpu',
             '--mute-audio']
     if proxy:
@@ -73,6 +81,10 @@ def browser_args(proxy):
         # Names are resolved by the proxy, and nothing goes around it.
         args += [f'--proxy-server={proxy}', f'--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE {host}',
                  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic']
+    site = urlsplit(url)
+    if (site.hostname or '').endswith('.onion') and site.scheme == 'http':
+        # Tor already encrypts it. As in Tor Browser, such a page may compute hashes, which ALTCHA needs.
+        args.append(f'--unsafely-treat-insecure-origin-as-secure=http://{site.netloc}')
     return args
 
 
@@ -107,7 +119,7 @@ async def capture(url, proxy, timeout, profiles=None, click=None):
     result = {'url': url, 'proxy': bool(proxy), 'status': 'error', 'clicks': 0}
     with profile(url, proxy, profiles) as directory:
         browser = await nodriver.start(
-            headless=False, sandbox=False, user_data_dir=directory, browser_args=browser_args(proxy),
+            headless=False, sandbox=False, user_data_dir=directory, browser_args=browser_args(proxy, url),
             browser_executable_path=os.environ.get('BROWSER') or None)
         try:
             tab = await browser.get(url)
@@ -128,6 +140,9 @@ async def capture(url, proxy, timeout, profiles=None, click=None):
                     continue
                 if result['status'] in ('ok', 'blocked') or (result['status'] == 'error' and address):
                     break
+                if ALTCHA.search(html):
+                    with contextlib.suppress(Exception):  # the page is being replaced
+                        result['clicks'] += await tab.evaluate(TICK_ALTCHA) is True
                 if CHALLENGE.search(html) and time.monotonic() - start > 9:
                     try:
                         await asyncio.wait_for(tab.verify_cf(), 15)
@@ -135,8 +150,12 @@ async def capture(url, proxy, timeout, profiles=None, click=None):
                     except Exception:  # no box to tick yet
                         pass
             if result['status'] == 'ok':
+                if result['clicks']:  # what follows a check is not always the page that was asked for
+                    await tab.get(url)
+                    await asyncio.sleep(3)
                 await asyncio.sleep(2)
                 html, address = await read(tab)
+                result['status'] = classify(html, address)
                 result.pop('error', None)
             elif result['status'] == 'error' and (found := NET_ERROR.search(html)):
                 result['error'] = found[0]
