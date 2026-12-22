@@ -177,8 +177,8 @@ class Account:
         await asyncio.sleep(3)  # the box is there before it works
         await tab.evaluate(FILL_LOGIN % (json.dumps(self.username), json.dumps(self.password)))
         if await tab.evaluate(FIND_LOGIN_BOX) != 'none':
-            for second in range(30):
-                if second % 10 == 0:
+            for second in range(50):
+                if second % 20 == 0:  # a click during the check would start it again
                     await tab.mouse_click(*map(float, (await tab.evaluate(FIND_LOGIN_BOX)).split()))
                 await asyncio.sleep(1)
                 if await tab.evaluate(LOGIN_TOKEN) is True:

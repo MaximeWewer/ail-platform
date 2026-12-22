@@ -34,6 +34,7 @@ CAPTURE_TIMEOUT = 180
 ANNOUNCEMENTS = 5000  # last new threads kept for the API
 # Lists sorted by creation: an old thread that gets an answer does not hide the new ones
 NEWEST_FIRST = {'mybb': 'sortby=started&order=desc'}
+REFUSED = re.compile(r'^(challenge|blocked|login)\b|login form')  # the other sections would get the same answer
 CATCH_UP = 5  # pages of a section, at most, to find where the last visit stopped
 BACKLOG = 1000  # threads of a forum kept for the next visits
 TRIES = 3  # visits that try to read a thread that does not answer
@@ -411,6 +412,10 @@ def pause(forum):
     time.sleep(forum['pause'] * random.uniform(0.5, 1.5))  # noqa: S311
 
 
+class Refused(Exception):
+    """The site did not let the browser in: insisting would only make it more visible."""
+
+
 def list_threads(forum, path, page=1):
     """A page of a section, without threads after its end, or None when there is no answer."""
     url = urllib.parse.urljoin(forum['url'], path)
@@ -421,6 +426,8 @@ def list_threads(forum, path, page=1):
         return {**section, 'url': url}
     if not section or not section['id'] or not section['threads']:
         log(f'{forum["name"]}: {path}{f", page {page}" if page > 1 else ""}: {error or "no thread, a member page?"}')
+        if page == 1 and REFUSED.search(error or ''):
+            raise Refused
         return None
     return {**section, 'url': url}
 
@@ -496,7 +503,10 @@ def visit(forum, state):
     declare(forum)
     todo, seen, marks, found, undated = [], set(), {}, 0, 0
     for path in forum['sections']:
-        section = list_new_threads(forum, path, state)
+        try:
+            section = list_new_threads(forum, path, state)
+        except Refused:
+            break
         if not section:
             continue
         marks[path] = section['mark']
