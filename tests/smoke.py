@@ -9,6 +9,7 @@ import http.cookiejar
 import http.server
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -403,7 +404,8 @@ def test_forums():
     asked = []
 
     def fetch(_, url):
-        asked.append(url.removeprefix(config['url']))
+        assert ('sortby=started&order=desc' in url) == ('/Forum-' in url), url
+        asked.append(re.sub(r'\?$', '', url.removeprefix(config['url']).replace('sortby=started&order=desc', '').replace('?&', '?')))
         return pages.get(asked[-1], ''), ''
 
     uuid = Tracker.create_tracker('word', 'smokepost', ail_users.get_user_org('admin@admin.test'), 'admin@admin.test', 1)
@@ -420,18 +422,18 @@ def test_forums():
         assert forums.visit(forum, state) == 0 and asked[-1] == 'Forum-Members', 'thread without a new post read again'
         pages['Forum-Leaks'], pages['Thread-One?page=last'] = listing('21-12-26, 05:18 PM'), first + second
         assert forums.visit(forum, state) == 1 and asked[-1] == 'Thread-One?page=last'
-        # The next pages are read until the point where the last visit stopped, whatever is pinned at the top of the
-        # first one, and what exceeds maxThreads waits for the next visit, even once it is no longer on the page
+        # The next pages are read until the point where the last visit stopped, the last created first, whatever is
+        # pinned at the top, and what exceeds maxThreads waits for the next visit, even once it is no longer on the page
         def some(*threads):
             return ''.join(listing(f'22-12-26, {hour} AM' if hour else '01-01-20, 01:00 AM').replace('tid_41', f'tid_{n}')
                            .replace('Thread-One', f'Thread-{n}') for n, hour in threads)
 
         busy = {**forum, 'sections': ['Forum-Leaks'], 'maxThreads': 2}
         kept = dict(pages)
-        pages.update({'Forum-Leaks': some((50, None), (54, '09:00'), (53, '08:00')), 'Forum-Leaks?page=2': some((52, '07:00'), (51, '06:00')) + listing('21-12-26, 05:18 PM')})
+        pages.update({'Forum-Leaks': some((50, None), (54, '08:00'), (53, '09:00')), 'Forum-Leaks?page=2': some((52, '07:00'), (51, '06:00')) + listing('21-12-26, 05:18 PM')})
         pages.update({f'Thread-{n}': post(n, '22-12-26, 05:00 AM', f'smokebusy{n}') for n in range(50, 56)})
         assert forums.visit(busy, state) == 2 and asked[-4:] == ['Forum-Leaks', 'Forum-Leaks?page=2', 'Thread-54', 'Thread-53'], asked[-5:]
-        pages['Forum-Leaks'] = some((55, '10:00'), (54, '09:00'))
+        pages['Forum-Leaks'] = some((55, '10:00'), (54, '08:00'))
         assert forums.visit(busy, state) == 2 and asked[-3:] == ['Forum-Leaks', 'Thread-55', 'Thread-52'], asked[-4:]
         assert forums.visit(busy, state) == 2 and asked[-3:] == ['Forum-Leaks', 'Thread-51', 'Thread-50'], asked[-4:]
         assert forums.visit(busy, state) == 0 and asked[-1] == 'Forum-Leaks', 'a thread is read twice'
@@ -472,9 +474,9 @@ def test_forums():
     # A theme of MyBB without the identifiers of the threads, nor the hour of the old dates
     themed, = forums.parse_section("""<title>Example - Leaks</title><a href="forumdisplay.php?fid=7">x</a><div class="tl-row">
         <a href="Thread-Some-Title?action=newpost"></a><a class="tl-title" href="Thread-Some-Title">Some title</a>
-        <div class="tl-last"><span class="lp-date">20-12-26</span></div></div>""", 'https://forum.example.org/Forum-Leaks', forum)['threads']
+        <span class="tl-when">19-12-26</span><div class="tl-last"><span class="lp-date">20-12-26</span></div></div>""", 'https://forum.example.org/Forum-Leaks', forum)['threads']
     assert themed == {'id': 'Thread-Some-Title', 'title': 'Some title', 'url': 'https://forum.example.org/Thread-Some-Title',
-                      'last': 1797705000}, themed
+                      'last': 1797705000, 'created': 1797618600}, themed
 
     def found():
         for tracker in (uuid, titled):

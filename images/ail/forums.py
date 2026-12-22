@@ -6,10 +6,10 @@
 AIL has the pages and the importer of this view, but its public code has no crawler for them. This one reads the
 pages that anybody can see, or a member with `account`: no message, no attachment, no image. MyBB, and the software of the last BreachForums.
 
-A section lists its threads with the date of their last post. A new thread is read from its first page, a thread
-with new posts from its last one, the others are left alone. The first post starts with the title of its thread,
-so that the trackers see it. The pages of a section are read until the
-point where the last visit stopped. With `pages`, the older pages of the sections follow, a few threads at each visit.
+A section lists its threads, the last created first when the forum can, with the date of their last post. A new thread
+is read from its first page, a thread with new posts from its last one, the others are left alone. The first post
+starts with the title of its thread, so that the trackers see it. The pages of a section are read until the point where
+the last visit stopped. With `pages`, the older ones follow, a few threads at each visit.
 
 Environment:
     FORUMS_BROWSER_URL   nodriver service, for the forums with `via: browser`
@@ -32,6 +32,8 @@ KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', '
         'click', 'engine', 'account', 'pages'}
 CAPTURE_TIMEOUT = 180
 ANNOUNCEMENTS = 5000  # last new threads kept for the API
+# Lists sorted by creation: an old thread that gets an answer does not hide the new ones
+NEWEST_FIRST = {'mybb': 'sortby=started&order=desc'}
 CATCH_UP = 5  # pages of a section, at most, to find where the last visit stopped
 BACKLOG = 1000  # threads of a forum kept for the next visits
 TRIES = 3  # visits that try to read a thread that does not answer
@@ -155,7 +157,8 @@ def parse_section(page, url, forum):
     for link in soup.select('.tl-row a.tl-title[href]'):  # a theme without the identifiers: the address is the only one
         thread = clean_url(url, link['href'])
         threads.append({'id': re.sub(r'\W+', '-', thread.rsplit('/', 1)[-1]).strip('-'), 'title': text_of(link), 'url': thread,
-                        'last': read_date(link.find_parent(class_='tl-row').find(class_='lp-date'), forum)})
+                        'last': read_date(link.find_parent(class_='tl-row').find(class_='lp-date'), forum),
+                        'created': read_date(link.find_parent(class_='tl-row').find(class_='tl-when'), forum)})
     title = text_of(soup.title)
     name = re.split(r'\s+[|]\s+', title)[0]
     return {'id': fid[1] if fid else None, 'name': name, 'threads': threads}
@@ -218,7 +221,8 @@ def parse_breachforums_section(page, url, _):
         dates = [date for date in map(iso_date, row.find_all('time')) if date]
         # /threads/<words of the title>-<identifier>
         threads.append({'id': link['href'].partition('?')[0].rsplit('-', 1)[-1].rsplit('/', 1)[-1], 'title': text_of(link),
-                        'url': clean_url(url, link['href']), 'last': max(dates, default=None)})
+                        'url': clean_url(url, link['href']), 'last': max(dates, default=None),
+                        'created': min(dates, default=None)})
     slug = urllib.parse.urlsplit(url).path.rstrip('/').rsplit('/', 1)[-1]
     return {'id': slug, 'name': text_of(soup.h1) or slug, 'threads': threads}
 
@@ -363,16 +367,16 @@ class State:
 
     def page(self, group, section):
         """Next old page of a section to read."""
-        return int(self.db.hget(f'{self.prefix}:page:{group}', section) or 2)
+        return int(self.db.hget(f'{self.prefix}:older:{group}', section) or 2)
 
     def turn(self, group, section, page):
-        self.db.hset(f'{self.prefix}:page:{group}', section, page + 1)
+        self.db.hset(f'{self.prefix}:older:{group}', section, page + 1)
 
     def mark(self, group, section, last=None):
-        """Date of the last post up to which a section was read, set when it is given."""
+        """Newest thread up to which a section was read, set when it is given."""
         if last is not None:
-            self.db.hset(f'{self.prefix}:mark:{group}', section, last)
-        return int(self.db.hget(f'{self.prefix}:mark:{group}', section) or 0)
+            self.db.hset(f'{self.prefix}:newest:{group}', section, last)
+        return int(self.db.hget(f'{self.prefix}:newest:{group}', section) or 0)
 
     def backlog(self, group, threads=None):
         """Threads found by a visit that had no room for them, set when they are given."""
@@ -410,7 +414,8 @@ def pause(forum):
 def list_threads(forum, path, page=1):
     """A page of a section, without threads after its end, or None when there is no answer."""
     url = urllib.parse.urljoin(forum['url'], path)
-    html, error = fetch(forum, url if page == 1 else f'{url}{"&" if "?" in url else "?"}page={page}')
+    query = '&'.join(filter(None, (NEWEST_FIRST.get(forum['engine']), f'page={page}' if page > 1 else '')))
+    html, error = fetch(forum, f'{url}{"&" if "?" in url else "?"}{query}' if query else url)
     section = ENGINES[forum['engine']][0](html, url, forum) if html else None
     if page > 1 and section and not section['threads']:
         return {**section, 'url': url}
@@ -420,12 +425,18 @@ def list_threads(forum, path, page=1):
     return {**section, 'url': url}
 
 
+def created(thread):
+    """What puts the threads in the order of their creation: a date, or the number that MyBB gives them."""
+    return thread.get('created') or (int(thread['id']) if thread['id'].isdigit() else thread['last'] or 0)
+
+
 def list_new_threads(forum, path, state):
     """The first page of a section, and the next ones until the point where the visit before stopped."""
     mark = state.mark(forum['name'], path)
+    order = created if NEWEST_FIRST.get(forum['engine']) else lambda t: t['last'] or 0
     section = more = list_threads(forum, path)
     page, known = 1, set()  # its last thread is the one to compare: the first ones can be old and pinned
-    while more and mark and page < CATCH_UP and more['threads'] and (more['threads'][-1]['last'] or 0) > mark:
+    while more and mark and page < CATCH_UP and more['threads'] and order(more['threads'][-1]) > mark:
         if known.issuperset(t['id'] for t in more['threads']):  # MyBB gives its last page again
             break
         known.update(t['id'] for t in more['threads'])
@@ -434,7 +445,7 @@ def list_new_threads(forum, path, state):
         more = list_threads(forum, path, page)
         section['threads'] = section['threads'] + (more['threads'] if more else [])
     if section:  # a missing page is looked for again by the next visit
-        section['mark'] = max(t['last'] or 0 for t in section['threads']) if more else mark
+        section['mark'] = max(map(order, section['threads'])) if more else mark
     return section
 
 
@@ -502,7 +513,8 @@ def visit(forum, state):
         before = state.last(forum['name'], thread['id'])
         if thread['id'] not in seen and (before is None or int(before) < (thread['last'] or 0)):
             todo.append((before is None, section, thread))
-    todo.sort(key=lambda t: t[2]['last'] or 0, reverse=True)
+    # An old thread with a new answer comes after the threads created since
+    todo.sort(key=lambda t: created(t[2]), reverse=True)
     # Kept before the threads are read: a restart must not lose them
     state.backlog(forum['name'], todo[:BACKLOG])
     for path, last in marks.items():
