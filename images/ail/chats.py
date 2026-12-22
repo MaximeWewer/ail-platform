@@ -66,11 +66,21 @@ def parse_page(page):
         files = [forums.text_of(e) for e in element.select('.tgme_widget_message_document_title')]
         body = element.select_one('.js-message_text')
         text, _ = forums.element_text(body) if body else ('', [])
-        messages.append({'id': int(number), 'files': files, 'text': '\n'.join([text, *files]).strip(),
+        messages.append({'id': int(number), 'files': files,
+                         'author': forums.text_of(element.select_one('.tgme_widget_message_from_author')),
+                         'text': '\n'.join([text, *files]).strip(),
                          'timestamp': int(datetime.datetime.fromisoformat(date['datetime']).timestamp())})
     return {'title': forums.text_of(soup.select_one('.tgme_channel_info_header_title')),
             'info': forums.text_of(soup.select_one('.tgme_channel_info_description')),
             'messages': sorted(messages, key=lambda m: m['id'])}
+
+
+def get_sender(channel, page, message):
+    """A channel speaks in its own name, unless it signs its messages. Telegram gives no account in both cases."""
+    name = channel['name'].lower()
+    if message['author']:
+        return {'id': hashlib.sha256(f'{name}:{message["author"]}'.encode()).hexdigest()[:16], 'firstname': message['author']}
+    return {'id': name, 'firstname': page['title'] or channel['name'], 'username': channel['name']}
 
 
 def to_feeder(channel, page, message):
@@ -78,7 +88,8 @@ def to_feeder(channel, page, message):
     content = message['text'].encode()
     meta = {'id': message['id'], 'type': 'message', 'date': {'timestamp': message['timestamp']},
             'chat': {'id': channel['name'].lower(), 'name': page['title'] or channel['name'], 'username': channel['name'],
-                     'info': page['info']}}
+                     'info': page['info']},
+            'sender': get_sender(channel, page, message)}
     if message['files']:
         meta['media'] = {'name': message['files'][0]}
     return {'source': 'ail_feeder_telegram', 'timestamp': int(time.time()), 'default_encoding': 'UTF-8', 'meta': meta,

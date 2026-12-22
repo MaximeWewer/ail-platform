@@ -308,10 +308,16 @@ def test_watch():
         return trackers, sources
 
     assert watch.OBJECTS == set(ail_core.get_objects_tracked())
-    manual = Tracker.create_tracker('word', 'smokemanual', ail_users.get_user_org(watch.OWNER), watch.OWNER, 1)
+    manual = Tracker.create_tracker('word', 'smokemanual', ail_users.get_user_org('admin@admin.test'), 'admin@admin.test', 1)
     first = apply('{searches: {domains: [example.com], texts: [srv-1]}, sources: {sites: ["https://www.example.org/"]}}')
     assert set(first[0]) == {'domain example.com', 'text srv-1'} and len(first[1]) == 1
     assert not SSHKeys.is_passive_ssh_enabled() and crawlers.is_onion_filter_enabled(cache=False)
+    # Made by an account that was deleted since
+    tracker, schedule = Tracker.Tracker(first[0]['domain example.com']), crawlers.CrawlerSchedule(*first[1].values())
+    tracker._set_field('user_id', 'gone@example.org')
+    schedule._set_field('user', 'gone@example.org')
+    apply('{searches: {domains: [example.com], texts: [srv-1]}, sources: {sites: ["https://www.example.org/"]}}')
+    assert tracker.get_user() == schedule.get_user() == watch.OWNER and not ail_users.exists_user(watch.OWNER)
     chatted = apply('{searches: {domains: [example.com]}, sources: {telegram: {frequency: 6h, chats: true, channels: [example]}}}')
     assert not chatted[1], 'a channel is read twice'
     second = apply('{searches: {domains: [example.com]}, sources: {telegram: {frequency: 6h, channels: [example]}}}')
@@ -579,6 +585,7 @@ def test_chats():
     from unittest import mock
     from lib import Tracker
     from lib.objects.Chats import Chat
+    from lib.objects.UsersAccount import UserAccount
 
     name = f'Smoke{uuid4().hex[:8]}'
     config = {'channels': [name], 'frequency': '6h', 'chats': True, 'pause': 0, 'maxPages': 3}
@@ -622,12 +629,19 @@ def test_chats():
     message = chats.parse_page(page(7, 7))['messages'][0]
     assert message['text'] == 'smokechat7\nget\nhttps://leak.example.net/7\ndump7.zip', message
     assert message['timestamp'] == 1797760807
+    assert chats.get_sender(channel, {'title': 'Smoke channel'}, message) == \
+        {'id': name.lower(), 'firstname': 'Smoke channel', 'username': name}
+    signed, = chats.parse_page(page(7, 7).replace('<a class="tgme_widget_message_date">',
+                                                  '<span class="tgme_widget_message_from_author">Someone</span>'
+                                                  '<a class="tgme_widget_message_date">'))['messages']
+    assert chats.get_sender(channel, {}, signed)['firstname'] == 'Someone'
 
     def found():
         objs = [o for o in Tracker.Tracker(uuid).get_objs() if o[0] == 'message']
         assert len(objs) == 1, f'the tracker found {objs}'
         instance = objs[0][2].split('/')[0]
         assert Chat(name.lower(), instance).get_name() == 'Smoke channel'
+        assert UserAccount(name.lower(), instance).get_first_name() == 'Smoke channel'
 
     retry(found, 90)
     Tracker.Tracker(uuid).delete()
