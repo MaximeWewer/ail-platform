@@ -47,6 +47,13 @@ spec:
             matchLabels: {app.kubernetes.io/name: lacus, app.kubernetes.io/component: browser}
       ports: [{protocol: TCP, port: 7200}]
     {{- end }}
+    {{- if .Values.mispModules.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "ail.selectorLabels" (dict "root" . "component" "misp-modules") | nindent 14 }}
+      ports: [{protocol: TCP, port: 6666}]
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -72,19 +79,53 @@ spec:
               {{- include "ail.selectorLabels" $ail | nindent 14 }}
 {{- end }}
 {{- end }}
-{{- with .Values.networkPolicy.allowedDomains }}
+{{- if .Values.mispModules.enabled }}
+---
+# This service has no authentication.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-misp-modules
+  labels:
+    {{- include "ail.labels" (dict "root" . "component" "misp-modules") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "ail.selectorLabels" (dict "root" . "component" "misp-modules") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{protocol: TCP, port: 6666}]
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "ail.selectorLabels" $ail | nindent 14 }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}
+{{- $internet := dict "ail" .Values.networkPolicy.allowedDomains }}
+{{- if .Values.mispModules.enabled }}
+{{- $_ := set $internet "misp-modules" .Values.mispModules.allowedDomains }}
+{{- end }}
+{{- range $component, $domains := $internet }}
+{{- with $domains }}
+{{- $labels := dict "root" $ "component" $component }}
 ---
 # A NetworkPolicy only knows addresses.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: {{ $name }}-internet
+  name: {{ $name }}{{ if ne $component "ail" }}-{{ $component }}{{ end }}-internet
   labels:
-    {{- include "ail.labels" $ail | nindent 4 }}
+    {{- include "ail.labels" $labels | nindent 4 }}
 spec:
   endpointSelector:
     matchLabels:
-      {{- include "ail.selectorLabels" $ail | nindent 6 }}
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
   egress:
     # Cilium learns the addresses from the DNS answers.
     - toEndpoints:
@@ -101,5 +142,6 @@ spec:
         {{- end }}
       toPorts:
         - ports: [{port: "443", protocol: TCP}]
+{{- end }}
 {{- end }}
 {{- end }}

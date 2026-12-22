@@ -60,6 +60,21 @@ networkPolicy:
 
 `hubble observe --from-pod ail/ail-0 --verdict DROPPED` shows the refused calls. With another network plugin, use `networkPolicy.extraEgress`, which takes addresses. It is also the place for a ZMQ feed, a remote AIL or a mail server.
 
+## MISP modules
+
+In a graph, AIL can look up an object in online services: owner of a domain, known file, details of a CVE. It asks [misp-modules](https://github.com/MISP/misp-modules), which `mispModules` runs next to AIL. This is not a link to a MISP server: that one is set by each user, in their profile.
+
+```yaml
+mispModules:
+  enabled: true
+  allowedDomains: [hashlookup.circl.lu, ipasnhistory.circl.lu, onion.ail-project.org, pgp.circl.lu, rdap.org, vulnerability.circl.lu]
+```
+
+- A lookup starts when an analyst asks for it, and **sends the value to the service**.
+- `modules` is applied at each start of AIL. The accounts that some modules need (`circl_passivedns`, `circl_passivessl`, `passive_ssh`) are set in the interface and kept.
+- `rdap.org` only redirects to the registry of the domain or address: add the ones that you need, such as `rdap.nic.fr`, `rdap.verisign.com` or `rdap.db.ripe.net`.
+- `dns` and `reversedns` ask the resolver of the cluster, or `dns`.
+
 ## Watch list
 
 What AIL searches, and the sites that it reads, as values of the chart:
@@ -262,6 +277,15 @@ The `init` container applies the AIL updates to the database before the modules 
 | meilisearch.resources.limits.memory | string | `"8Gi"` |  |
 | meilisearch.resources.requests.cpu | string | `"250m"` |  |
 | meilisearch.resources.requests.memory | string | `"1Gi"` |  |
+| mispModules.allowedDomains | list | `[]` | Internet names that the modules may reach over HTTPS. Needs Cilium |
+| mispModules.enabled | bool | `false` |  |
+| mispModules.image.digest | string | `"sha256:aea29446f185c49c76a96a3537628864ebd68e5671c3b835b20e71d7e49b9985"` |  |
+| mispModules.image.repository | string | `"ghcr.io/misp/misp-docker/misp-modules"` |  |
+| mispModules.image.tag | string | `"v3.1.7"` |  |
+| mispModules.modules | list | `["dns","extract_url_components","hashlookup","ipasn","onion_lookup","pgp_keyserver","rdap","reversedns","vulnerability_lookup"]` | Modules offered to the analysts, the others are turned off. These ones need no account |
+| mispModules.resources.limits.memory | string | `"2Gi"` |  |
+| mispModules.resources.requests.cpu | string | `"50m"` |  |
+| mispModules.resources.requests.memory | string | `"512Mi"` |  |
 | nameOverride | string | `""` | Override the chart name in the labels |
 | networkPolicy.allowedDomains | list | `[]` | Internet names that AIL may reach over HTTPS, see [Internet access](#internet-access). Needs Cilium |
 | networkPolicy.enabled | bool | `true` | Isolate every component. AIL then only reaches its databases, Lacus and the DNS |

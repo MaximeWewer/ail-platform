@@ -338,6 +338,28 @@ def test_watch():
     print('watch list: ok')
 
 
+def test_misp_modules():
+    import launcher
+    from lib import ail_misp
+    client = ail_misp.MISPModuleClient()
+    client.save_module_settings('circl_passivedns', {'config': {'username': 'someone', 'password': 'smoke-test'}})
+    for enabled in (['dns', 'rdap'], ['dns', 'hashlookup']):
+        launcher.set_misp_modules('http://misp-modules.invalid:6666', enabled)
+        settings = client.get_settings()
+        assert settings['service']['enabled'] and settings['service']['url'] == 'http://misp-modules.invalid:6666'
+        assert [module['name'] for module in settings['modules'] if module['enabled']] == enabled
+    modules = {module['name']: {field['name']: field for field in module['fields']} for module in settings['modules']}
+    assert modules['dns']['nameserver']['value'] == launcher.get_dns()  # not 8.8.8.8
+    assert modules['circl_passivedns']['password']['configured'], 'the accounts of the interface are lost'
+    try:
+        launcher.set_misp_modules('http://misp-modules.invalid:6666', ['nothing'])
+    except SystemExit:
+        pass
+    else:
+        sys.exit('an unknown MISP module is accepted')
+    print('misp modules: ok')
+
+
 def test_schedules():
     """A schedule deleted while the crawler reads the list neither stops it nor blocks the others."""
     from unittest import mock
@@ -539,6 +561,11 @@ def test_forums():
         pages['threads/some-title-x1y2?page=2'] = article(2)
         assert forums.visit(other, state) == 1 and asked[-1] == ('threads/some-title-x1y2?page=2', True)
         assert forums.visit(other, state) == 0
+    # A site that does not let the browser in is left alone until the next visit
+    refused = mock.Mock(return_value=('', 'challenge'))
+    with mock.patch.object(forums, 'from_browser', refused):
+        assert forums.visit({**other, 'sections': ['forums/leaks', 'forums/more'], 'direct': False}, state) is None
+    assert refused.call_count == 1, refused.call_args_list
     posted, = forums.parse_breachforums_thread(article(2), other)
     assert posted == {'id': identifiers[1], 'timestamp': 1797760802, 'text': 'smokebody2', 'links': [], 'author': 'Bob',
                       'author_id': 'bob'}, posted
@@ -651,6 +678,7 @@ test_jwt()
 test_images()
 test_html_parser()
 test_without_internet()
+test_misp_modules()
 test_schedules()
 test_watch()
 test_forums()

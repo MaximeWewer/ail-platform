@@ -204,6 +204,24 @@ def init():
         from lib import crawlers
         crawlers.save_lacus_url_api(os.environ['AIL_LACUS_URL'], None)
         print(f"Lacus: {os.environ['AIL_LACUS_URL']}")
+    if os.environ.get('AIL_MISP_MODULES_URL'):
+        set_misp_modules(os.environ['AIL_MISP_MODULES_URL'], os.environ.get('AIL_MISP_MODULES', '').split(','))
+
+
+def set_misp_modules(url, enabled):
+    """The credentials of the modules stay those of the interface."""
+    from lib import ail_misp
+    enabled = {name for name in enabled if name}
+    if unknown := enabled - set(ail_misp.SUPPORTED_MODULES):
+        sys.exit(f'unknown MISP modules: {", ".join(sorted(unknown))}')
+    client = ail_misp.MISPModuleClient()
+    client.save_service_settings({'enabled': True, 'url': url})
+    for name in ail_misp.SUPPORTED_MODULES:
+        settings = {'enabled': name in enabled}
+        if name in ('dns', 'reversedns'):  # 8.8.8.8 by default
+            settings['config'] = {'nameserver': get_dns()}
+        client.save_module_settings(name, settings)
+    print(f'MISP modules: {url}, {", ".join(sorted(enabled)) or "none"}')
 
 
 # # # # RUN # # # #

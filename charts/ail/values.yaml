@@ -135,6 +135,21 @@ meilisearch:
     requests: {cpu: 250m, memory: 1Gi}
     limits: {memory: 8Gi}
 
+# Looks up the objects of the graphs in online services, see [MISP modules](#misp-modules)
+mispModules:
+  enabled: false
+  image:
+    repository: ghcr.io/misp/misp-docker/misp-modules
+    tag: v3.1.7
+    digest: sha256:aea29446f185c49c76a96a3537628864ebd68e5671c3b835b20e71d7e49b9985
+  # -- Modules offered to the analysts, the others are turned off. These ones need no account
+  modules: [dns, extract_url_components, hashlookup, ipasn, onion_lookup, pgp_keyserver, rdap, reversedns, vulnerability_lookup]
+  # -- Internet names that the modules may reach over HTTPS. Needs Cilium
+  allowedDomains: []
+  resources:
+    requests: {cpu: 50m, memory: 512Mi}
+    limits: {memory: 2Gi}
+
 # What AIL searches and where it looks, kept in Git. A container adds, changes and removes what differs,
 # about a minute after a change, without a restart. What is created in the interface is never touched
 watch:

@@ -1,0 +1,59 @@
+{{- if .Values.mispModules.enabled }}
+{{- $name := printf "%s-misp-modules" (include "ail.fullname" .) }}
+{{- $labels := dict "root" . "component" "misp-modules" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  selector:
+    {{- include "ail.selectorLabels" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 6666, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ail.labels" $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ail.selectorLabels" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ail.labels" $labels | nindent 8 }}
+    spec:
+      {{- include "ail.podCommon" . | nindent 6 }}
+      containers:
+        - name: misp-modules
+          image: {{ include "ail.image" (dict "root" . "image" .Values.mispModules.image) }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - {name: HOME, value: /tmp}
+          ports:
+            - {name: http, containerPort: 6666}
+          startupProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: {port: http}
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.mispModules.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

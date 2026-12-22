@@ -53,6 +53,16 @@ spec:
             - name: AIL_LACUS_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.mispModules.enabled }}
+            - name: AIL_MISP_MODULES_URL
+              value: http://{{ $name }}-misp-modules:6666
+            - name: AIL_MISP_MODULES
+              value: {{ join "," .Values.mispModules.modules | quote }}
+            {{- with .Values.dns }}
+            - name: AIL_DNS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
