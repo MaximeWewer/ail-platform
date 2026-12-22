@@ -43,6 +43,8 @@ exclude=$(grep -vE '^(#|$)' requirements/requirements.exclude | paste -sd'|')
     echo opencv-python-headless
     echo "DomainClassifier>=1.4"
     echo "pyjwt[crypto]"
+    # Used by chats.py.
+    echo telethon
 } > "$tmp/requirements.in"
 
 # Optional dependency of DomainClassifier, no longer published on PyPI. Without

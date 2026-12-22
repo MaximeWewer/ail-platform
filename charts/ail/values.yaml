@@ -175,6 +175,8 @@ forums:
 # Reads the Telegram channels of the watch list as chats, message by message, see [Chats](#chats)
 chats:
   enabled: false
+  # -- Secret of a Telegram account, for `sources.telegram.members`: keys `api-id`, `api-hash` and `session`
+  existingSecret: ""
   resources:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {memory: 1Gi}

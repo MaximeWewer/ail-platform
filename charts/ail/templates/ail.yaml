@@ -170,6 +170,14 @@ spec:
             - name: FORUMS_BROWSER_URL
               value: {{ . | quote }}
           {{- end }}
+          {{- with $secret := .existingSecret }}
+          env:
+            {{- range $key := list "api-id" "api-hash" "session" }}
+            - name: TELEGRAM_{{ $key | replace "-" "_" | upper }}
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: {{ $key }}}
+            {{- end }}
+          {{- end }}
           resources:
             {{- toYaml .resources | nindent 12 }}
           volumeMounts:

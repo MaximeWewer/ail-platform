@@ -185,10 +185,44 @@ By default, the preview of a Telegram channel is captured like any site: one pag
 
 With `chats.enabled: true` and `sources.telegram.chats: true`, a container reads the messages one by one into the **Chats** page of AIL, with their date and the names of the files. It goes back to the last message that it knows, and the trackers search each message. The channels are then no longer captured as pages.
 
-- Still without an account: a private group, or a channel without a preview, cannot be read.
+- Without an account, a group or a channel without a preview cannot be read, see [below](#with-a-telegram-account).
 - `maxPages` (10) limits the pages read at each visit: the log says when messages were left out. `pause` (5) is the average number of seconds between two pages.
 - The first visit reads one page only. The text and the names of the files are kept, not the images nor the files.
 - Results: `kubectl -n ail logs ail-0 -c chats`.
+
+### With a Telegram account
+
+The groups, the channels without a preview and the private groups need an account. Use one made for this, with its own phone number and a password (two-step verification).
+
+1. Create its API keys on [my.telegram.org](https://my.telegram.org), then open a session. The command asks for the code that Telegram sends:
+
+   ```sh
+   docker run --rm -it ghcr.io/maximewewer/ail-framework:<version> telegram-login
+   ```
+
+2. Put the keys and the session in a Secret. **The session opens the whole account**, without a code: end it in the settings of Telegram if it leaks.
+
+   ```sh
+   kubectl -n ail create secret generic telegram-account --from-literal=api-id=... --from-literal=api-hash=... --from-literal=session=...
+   ```
+
+3. List the groups:
+
+   ```yaml
+   chats: {enabled: true, existingSecret: telegram-account}
+   watch:
+     list:
+       sources:
+         telegram:
+           chats: true
+           channels: [example]                     # still without the account
+           members: [examplegroup, -1001234567890] # with the account
+   ```
+
+- A public group or channel is given by its name, and read without joining it. A private one is given by its identifier: **join it by hand first**, from a Telegram application.
+- It never joins, writes, downloads or marks as read. The authors are kept with their name and identifier, not their phone number.
+- `maxPages` counts pages of twenty messages. What is left is read at the next visit, nothing is lost.
+- The network policy opens the addresses of Telegram, which sees the one of the cluster. The members of a group do not.
 
 ## Synchronisation with other AIL servers
 

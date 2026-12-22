@@ -3,6 +3,9 @@
 {{- if and (dig "sources" "telegram" "chats" false .list) (not $.Values.chats.enabled) }}
 {{- fail "sources.telegram.chats needs chats.enabled: nothing would read the channels" }}
 {{- end }}
+{{- if and (dig "sources" "telegram" "members" list .list) (not $.Values.chats.existingSecret) }}
+{{- fail "sources.telegram.members needs chats.existingSecret: they are read with an account" }}
+{{- end }}
 {{- if and (dig "forums" list .list) (not $.Values.forums.enabled) }}
 {{- fail "watch.list.forums needs forums.enabled: nothing would read them" }}
 {{- end }}

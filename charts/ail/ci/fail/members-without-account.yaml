@@ -1,0 +1,6 @@
+# expect: sources.telegram.members needs chats.existingSecret
+secret: {existingSecret: ail-secrets}
+chats: {enabled: true}
+watch:
+  enabled: true
+  list: {sources: {telegram: {chats: true, members: [example]}}}

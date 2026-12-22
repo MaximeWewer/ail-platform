@@ -2,7 +2,9 @@
 
 docker compose exec -T workers /usr/bin/python3 -W ignore - [--tor] < tests/smoke.py
 """
+import asyncio
 import base64
+import datetime
 import gzip
 import hashlib
 import http.cookiejar
@@ -592,7 +594,7 @@ def test_chats():
     channel, = chats.parse_channels(config)
     assert chats.parse_channels({'channels': [name]}) == []
     for change in ({'channels': ['a b']}, {'channels': [name, name.lower()]}, {'frequency': 'x'}, {'maxPages': 0},
-                   {'chats': 'yes'}, {'chats': False}):
+                   {'chats': 'yes'}, {'chats': False}, {'members': ['a b']}, {'members': [name.lower()]}, {'members': [123]}):
         try:
             chats.parse_channels({**config, **change})
         except ValueError:
@@ -626,6 +628,34 @@ def test_chats():
             assert [m['meta']['id'] for m in queued] == list(range(11, 23)), 'lost or repeated messages'
             posts[0] = 0
             assert chats.visit(channel, state) is None and state.last('telegram', name.lower()) == '22'
+    # With an account
+    from types import SimpleNamespace as Fake
+    member = chats.parse_channels({**config, 'channels': [], 'members': [-1001234567890]})[0]
+    known = {'sender': Fake(first_name='Some', last_name=None, username='someone'), 'sender_id': 42, 'post_author': None, 'post': False,
+             'action': None, 'date': datetime.datetime(2026, 12, 20, tzinfo=datetime.timezone.utc)}
+    history = [Fake(id=i, message=f'text{i} here', entities=[Fake(url='https://leak.example.net/')], file=Fake(name=f'd{i}.zip'), **known)
+               for i in range(1, 101)]
+    limits = []
+
+    class Client:
+        async def iter_dialogs(self):
+            yield Fake(id=-1001234567890, entity=Fake(title='Private group'))
+
+        async def iter_messages(self, _, limit, min_id=0, reverse=False):
+            limits.append(limit)
+            for m in [m for m in (history if reverse else history[::-1]) if m.id > min_id][:limit]:
+                yield m
+    queued.clear()
+    with mock.patch.object(forums, 'queue', queued.append), mock.patch.object(
+            chats, 'from_account', lambda *args: asyncio.run(chats.read_group(Client(), *args))):
+        state.read('telegram', member['name'], 30)
+        assert [chats.visit(member, state) for _ in range(3)] == [60, 10, 0] and limits == [60] * 3
+        assert [m['meta']['id'] for m in queued] == list(range(31, 101)), 'lost or repeated messages'
+        assert queued[0]['meta']['sender'] == {'id': '42', 'firstname': 'Some', 'username': 'someone'}
+        assert 'username' not in queued[0]['meta']['chat'] and queued[0]['meta']['chat']['name'] == 'Private group'
+        assert chats.visit({**member, 'name': '-1009'}, state) is None, 'a group that was not joined'
+    assert chats.parse_message(history[0])['text'] == 'text1 here\nhttps://leak.example.net/\nd1.zip'
+    assert chats.visit(member, state) is None, 'without an account'
     message = chats.parse_page(page(7, 7))['messages'][0]
     assert message['text'] == 'smokechat7\nget\nhttps://leak.example.net/7\ndump7.zip', message
     assert message['timestamp'] == 1797760807

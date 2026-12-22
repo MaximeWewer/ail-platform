@@ -3,13 +3,19 @@
     launcher.py chats <file>           read the channels of the watch list, for ever
     launcher.py chats --once <file>    read each of them once
 
-Without an account: the web preview that Telegram shows to anybody. A page has about twenty messages, so the older
-pages are read too, up to the last message already known. The first visit only reads one page: no old alert.
+`channels` need no account: this is the web preview that Telegram shows to anybody. A page has about twenty messages,
+so the older pages are read too, up to the last message already known. The first visit only reads one page: no old alert.
+
+`members` are read with an account, TELEGRAM_API_ID, TELEGRAM_API_HASH and TELEGRAM_SESSION: public groups, channels
+without a preview, and the private groups that the account already joined. It never joins, writes nor downloads.
 """
+import asyncio
 import base64
 import datetime
 import gzip
+import getpass
 import hashlib
+import os
 import re
 import time
 
@@ -18,15 +24,16 @@ from bs4 import BeautifulSoup
 
 import forums
 
-KEYS = {'channels', 'frequency', 'chats', 'maxPages', 'pause'}
+KEYS = {'channels', 'members', 'frequency', 'chats', 'maxPages', 'pause'}
+PAGE = 20  # messages
 HOURS = {'hourly': 1, 'daily': 24, 'weekly': 168, 'monthly': 720}
 
 
 def parse_channels(telegram):
     """The channels of the list, checked. Empty when they are read as pages by the crawler."""
     if not telegram.get('chats', False):
-        if {'maxPages', 'pause'} & set(telegram):
-            raise ValueError('maxPages and pause need chats: true')
+        if {'maxPages', 'members', 'pause'} & set(telegram):
+            raise ValueError('maxPages, members and pause need chats: true')
         return []
     if telegram['chats'] is not True:
         raise ValueError('chats is true or false')
@@ -42,10 +49,15 @@ def parse_channels(telegram):
     for name in channels:
         if not re.fullmatch(r'[A-Za-z]\w{3,31}', name, re.ASCII):
             raise ValueError(f'{name} is not the name of a channel')
-    if len({name.lower() for name in channels}) != len(channels):
+    members = [str(name) for name in telegram.get('members') or []]
+    for name in members:
+        if not re.fullmatch(r'[A-Za-z]\w{3,31}|-[1-9]\d{4,15}', name, re.ASCII):
+            raise ValueError(f'{name} is neither the name of a group nor its identifier, such as -1001234567890')
+    if len({name.lower() for name in channels + members}) != len(channels + members):
         raise ValueError('a channel is listed twice')
-    return [{'name': name, 'via': 'lacus', 'hours': int(hours[1]) if hours else HOURS[frequency], **options}
-            for name in channels]
+    hours = int(hours[1]) if hours else HOURS[frequency]
+    return [{'name': name, 'via': via, 'hours': hours, **options}
+            for via, names in (('lacus', channels), ('account', members)) for name in names]
 
 
 def load(path):
@@ -77,6 +89,8 @@ def parse_page(page):
 
 def get_sender(channel, page, message):
     """A channel speaks in its own name, unless it signs its messages. Telegram gives no account in both cases."""
+    if message.get('sender'):
+        return message['sender']
     name = channel['name'].lower()
     if message['author']:
         return {'id': hashlib.sha256(f'{name}:{message["author"]}'.encode()).hexdigest()[:16], 'firstname': message['author']}
@@ -87,8 +101,8 @@ def to_feeder(channel, page, message):
     """What the importer of AIL expects, see importer/feeders/abstract_chats_feeder.py."""
     content = message['text'].encode()
     meta = {'id': message['id'], 'type': 'message', 'date': {'timestamp': message['timestamp']},
-            'chat': {'id': channel['name'].lower(), 'name': page['title'] or channel['name'], 'username': channel['name'],
-                     'info': page['info']},
+            'chat': {'id': channel['name'].lower(), 'name': page['title'] or channel['name'], 'info': page['info'],
+                     **({} if channel['name'].startswith('-') else {'username': channel['name']})},
             'sender': get_sender(channel, page, message)}
     if message['files']:
         meta['media'] = {'name': message['files'][0]}
@@ -96,8 +110,103 @@ def to_feeder(channel, page, message):
             'data-sha256': hashlib.sha256(content).hexdigest(), 'data': base64.b64encode(gzip.compress(content)).decode()}
 
 
+# # # # ACCOUNT # # # #
+
+def open_client(session, api_id, api_hash):
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+    return TelegramClient(StringSession(session), int(api_id), api_hash, receive_updates=False, device_model='Desktop',
+                          flood_sleep_threshold=60)
+
+
+def login():
+    """Interactive, once, on the computer of the owner of the account."""
+    print('Create the API keys on https://my.telegram.org first, with this account.')
+    api_id, api_hash = input('api_id: ').strip(), getpass.getpass('api_hash: ').strip()
+
+    async def start():
+        client = open_client('', api_id, api_hash)
+        await client.start(phone=lambda: input('phone, such as +33612345678: '), password=lambda: getpass.getpass('password: '))
+        try:
+            return client.session.save()
+        finally:
+            await client.disconnect()
+    print('\nSession, to keep like a password: it opens the whole account.\n' + asyncio.run(start()))
+
+
+def parse_message(message):
+    """A message of Telethon."""
+    text = message.message or ''
+    links = [e.url for e in message.entities or [] if getattr(e, 'url', None) and e.url not in text]
+    files = [message.file.name] if message.file and message.file.name else []
+    sender = message.sender
+    if sender is not None:
+        first = getattr(sender, 'first_name', None) or getattr(sender, 'title', None)
+        sender = {'id': str(message.sender_id), 'firstname': first, 'lastname': getattr(sender, 'last_name', None),
+                  'username': getattr(sender, 'username', None)}
+        sender = {key: value for key, value in sender.items() if value}
+    signed = message.post_author or ''
+    return {'id': message.id, 'files': files, 'author': signed, 'sender': None if message.post else sender,
+            'text': '\n'.join([text, *links, *files]).strip(), 'timestamp': int(message.date.timestamp())}
+
+
+async def read_group(client, name, last, limit):
+    """Its messages after the last one known, oldest first: what is left is for the next visit."""
+    from telethon.tl.types import User
+    if name.startswith('-'):  # a session does not know the groups before their list was read
+        found = [dialog.entity async for dialog in client.iter_dialogs() if dialog.id == int(name)]
+        if not found:
+            raise ValueError('the account is not a member of this group')
+        group = found[0]
+    else:
+        group = await client.get_entity(name)
+    if isinstance(group, User):
+        raise ValueError('this is a person, not a group')
+    options = {'min_id': last, 'reverse': True, 'limit': limit} if last else {'limit': PAGE}
+    messages = [parse_message(m) async for m in client.iter_messages(group, **options) if m.action is None]
+    return {'title': group.title, 'info': '', 'messages': sorted(messages, key=lambda m: m['id'])}
+
+
+def from_account(name, last, limit):
+    names = ('TELEGRAM_SESSION', 'TELEGRAM_API_ID', 'TELEGRAM_API_HASH')
+    if not all(os.environ.get(key) for key in names):
+        raise ValueError('no Telegram account')
+
+    async def read():
+        client = open_client(*(os.environ[key].strip() for key in names))
+        await client.connect()
+        try:
+            if not await client.is_user_authorized():
+                raise ValueError('the session of the Telegram account is closed: open a new one')
+            return await read_group(client, name, last, limit)
+        finally:
+            await client.disconnect()
+    return asyncio.run(asyncio.wait_for(read(), 600))
+
+
+def visit_group(channel, state):
+    name = channel['name']
+    last = int(state.last('telegram', name.lower()) or 0)
+    try:
+        page = from_account(name, last, channel['maxPages'] * PAGE)
+    except Exception as e:
+        print(f'{name}: {type(e).__name__}: {e}', flush=True)
+        return None
+    for message in page['messages']:
+        if message['text']:
+            forums.queue(to_feeder(channel, page, message))
+    state.read('telegram', name.lower(), max([last, *(m['id'] for m in page['messages'])]))
+    print(f'{name}: {len(page["messages"])} new messages', flush=True)
+    forums.pause(channel)
+    return len(page['messages'])
+
+
+# # # # VISITS # # # #
+
 def visit(channel, state):
     """One visit of a channel. Returns the number of new messages, or None when it did not answer."""
+    if channel['via'] == 'account':
+        return visit_group(channel, state)
     name = channel['name']
     last = int(state.last('telegram', name.lower()) or 0)
     url = f'https://t.me/s/{name}'
