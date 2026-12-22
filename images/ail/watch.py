@@ -25,7 +25,7 @@ import yara
 from chats import KEYS as TELEGRAM_KEYS, parse_channels
 from forums import parse_forum
 
-OWNER = 'admin@admin.test'  # created by `launcher.py init`
+OWNER = 'watch-list'  # not an account: nobody can delete it
 PREFIX = 'ea5ea110'
 OBJECTS = {'barcode', 'decoded', 'file-name', 'item', 'message', 'ocr', 'pgp', 'post', 'qrcode', 'title'}
 FILTERS = {'mimetypes', 'sources', 'subtypes'}
@@ -269,8 +269,8 @@ def create_tracker(Tracker, uid, kind, tracked, org, options):
 
 
 def apply_trackers(watch):
-    from lib import Tracker, ail_users
-    org = ail_users.get_user_org(OWNER)
+    from lib import Tracker, ail_orgs
+    org = min(ail_orgs.get_orgs(), default='')
     wanted = {make_uuid(name): (name, *tracker) for name, tracker in watch.trackers.items()}
     present = managed(Tracker.get_trackers())
     for uid, (name, kind, tracked, filters, tags) in wanted.items():
@@ -290,6 +290,7 @@ def apply_trackers(watch):
             print('~ tracker', name)
         elif not filters:
             tracker._add_active_indexes()  # a new version of AIL may track more types of objects
+        tracker._set_field('user_id', OWNER)  # an account, before
     for uid in present - set(wanted):
         tracker = Tracker.Tracker(uid)
         print('- tracker', tracker.get_description())
@@ -306,6 +307,7 @@ def apply_sources(watch):
         if uid in present:
             if (schedule.get_frequency(), str(schedule.get_depth()), schedule.get_user_agent()) \
                     == (frequency, str(depth), watch.user_agent):
+                schedule._set_field('user', OWNER)
                 continue
             schedule.delete()
         # Text only: no image is kept
