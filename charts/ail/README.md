@@ -167,6 +167,7 @@ AIL has a **Forums** page, but its public code has no crawler for it. With `foru
 | `url`, `sections` | Home page, ending with `/`, and the pages that list the threads, such as `Forum-Databases`, or `forums/databases` with `breachforums` |
 | `frequency` | Hours between two visits, `6h` by default |
 | `pages` | Pages of each section to read, 1 by default. The new threads always come first, up to where the last visit stopped, then the older pages with what is left of `maxThreads`: the history arrives over several visits, and each page is read once |
+| `titles` | `true` opens no thread: the title, author, date and address of each new thread of the first `pages` pages. The first visit reads all of them, the next ones stop at a page without a new thread. Many more leaks seen, for far fewer pages read. `maxThreads` is then unused |
 | `maxThreads`, `pause` | Threads read at each visit (30), the last created first, the others wait for the next one, and average seconds between two pages (20) |
 | `dateFormat` | Dates of the forum, `%m-%d-%Y, %I:%M %p` by default. A post without a readable date is not imported, and the log says so |
 | `utcOffset` | Hours between the clock of the forum and UTC, 0 by default. The bottom of the page often shows the time |
@@ -187,7 +188,7 @@ With `chats.enabled: true` and `sources.telegram.chats: true`, a container reads
 
 - Without an account, a group or a channel without a preview cannot be read, see [below](#with-a-telegram-account).
 - `maxPages` (10) limits the pages read at each visit: the log says when messages were left out. `pause` (5) is the average number of seconds between two pages.
-- The first visit reads one page only. The text and the names of the files are kept, not the images nor the files.
+- The first visit reads one page only. The text and the names of the files are kept, not the images nor the files: a message without text gives its kind and its address. A forwarded message ends with the channel that it comes from.
 - The author of a message is the channel itself, or the name that it signs with. The readers only write in the comments: `comments: [example]` names the channels of the list whose comments are read too, under their last five messages, with the names of their authors. They go into a chat of their own, `example-comments`, fifty comments at most for each message and visit. Most channels do not open them.
 - Results: `kubectl -n ail logs ail-0 -c chats`.
 

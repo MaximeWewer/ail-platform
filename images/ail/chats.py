@@ -73,6 +73,27 @@ def load(path):
     return parse_channels((data.get('sources') or {}).get('telegram') or {})
 
 
+MEDIA = {'photo': '.tgme_widget_message_photo_wrap', 'video': '.tgme_widget_message_video_player, .tgme_widget_message_roundvideo_player',
+         'voice': '.tgme_widget_message_voice_player', 'sticker': '.tgme_widget_message_sticker_wrap', 'poll': '.tgme_widget_message_poll'}
+
+
+def extra_lines(element, text):
+    """What the text of a message does not say: the kind of a media without text, a poll, and where it was forwarded from."""
+    lines = []
+    if not text:
+        kinds = [kind for kind, selector in MEDIA.items() if element.select_one(selector)]
+        poll = element.select_one('.tgme_widget_message_poll_question')
+        options = [forums.text_of(e) for e in element.select('.tgme_widget_message_poll_option_text')]
+        if kinds:
+            lines.append(' '.join([f'[{", ".join(kinds)}]', f'https://t.me/{element["data-post"]}']))
+        lines += [forums.text_of(poll), *options] if poll else []
+    source = element.select_one('.tgme_widget_message_forwarded_from_name')
+    name, link = forums.text_of(source), (source.get('href') or '') if source else ''
+    if name or link:
+        lines.append(' '.join(filter(None, ['Forwarded from', name, link])))
+    return lines
+
+
 def parse_page(page):
     """Name and description of the channel, and its messages, oldest first."""
     soup = BeautifulSoup(page, 'lxml')
@@ -87,7 +108,7 @@ def parse_page(page):
         text, _ = forums.element_text(body) if body else ('', [])
         messages.append({'id': int(number), 'files': files,
                          'author': forums.text_of(element.select_one('.tgme_widget_message_from_author')),
-                         'text': '\n'.join([text, *files]).strip(),
+                         'text': '\n'.join([text, *files, *extra_lines(element, text or files)]).strip(),
                          'timestamp': int(datetime.datetime.fromisoformat(date['datetime']).timestamp())})
     return {'title': forums.text_of(soup.select_one('.tgme_channel_info_header_title')),
             'info': forums.text_of(soup.select_one('.tgme_channel_info_description')),
@@ -159,7 +180,27 @@ def login():
     print('\nSession, to keep like a password: it opens the whole account.\n' + asyncio.run(start()))
 
 
-def parse_message(message):
+def message_extra(message, text, chat):
+    """The same lines as extra_lines, for a message of Telethon."""
+    lines = []
+    if not text:
+        kinds = [kind for kind in MEDIA if getattr(message, kind, None)]
+        if kinds:
+            lines.append(' '.join(filter(None, [f'[{", ".join(kinds)}]', f'https://t.me/{chat}/{message.id}' if chat else ''])))
+        poll = getattr(getattr(message, 'poll', None), 'poll', None)
+        if poll:
+            lines += [getattr(t, 'text', t) for t in (poll.question, *(answer.text for answer in poll.answers))]
+    forward = getattr(message, 'forward', None)
+    if forward:
+        source = getattr(forward, 'chat', None) or getattr(forward, 'sender', None)
+        name = getattr(source, 'title', None) or getattr(source, 'first_name', None) or getattr(forward, 'from_name', None)
+        link = f'https://t.me/{source.username}' if getattr(source, 'username', None) else ''
+        if name or link:
+            lines.append(' '.join(filter(None, ['Forwarded from', name, link])))
+    return lines
+
+
+def parse_message(message, chat=''):
     """A message of Telethon."""
     text = message.message or ''
     links = [e.url for e in message.entities or [] if getattr(e, 'url', None) and e.url not in text]
@@ -172,7 +213,8 @@ def parse_message(message):
         sender = {key: value for key, value in sender.items() if value}
     signed = message.post_author or ''
     return {'id': message.id, 'files': files, 'author': signed, 'sender': None if message.post else sender,
-            'text': '\n'.join([text, *links, *files]).strip(), 'timestamp': int(message.date.timestamp())}
+            'text': '\n'.join([text, *links, *files, *message_extra(message, text or files, chat)]).strip(),
+            'timestamp': int(message.date.timestamp())}
 
 
 async def read_group(client, name, last, limit):
@@ -188,7 +230,7 @@ async def read_group(client, name, last, limit):
     if isinstance(group, User):
         raise ValueError('this is a person, not a group')
     options = {'min_id': last, 'reverse': True, 'limit': limit} if last else {'limit': PAGE}
-    messages = [parse_message(m) async for m in client.iter_messages(group, **options) if m.action is None]
+    messages = [parse_message(m, getattr(group, 'username', None)) async for m in client.iter_messages(group, **options) if m.action is None]
     return {'title': group.title, 'info': '', 'messages': sorted(messages, key=lambda m: m['id'])}
 
 

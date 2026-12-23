@@ -11,6 +11,9 @@ is read from its first page, a thread with new posts from its last one, the othe
 starts with the title of its thread, so that the trackers see it. The pages of a section are read until the point where
 the last visit stopped. With `pages`, the older ones follow, a few threads at each visit.
 
+With `titles: true`, no thread is opened: the title, the author, the date and the address of each new thread of the first
+`pages` pages, and nothing else. Many more threads, with far fewer pages read.
+
 Environment:
     FORUMS_BROWSER_URL   nodriver service, for the forums with `via: browser`
 """
@@ -29,15 +32,16 @@ import yaml
 from bs4 import BeautifulSoup, Comment
 
 KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', 'utcOffset', 'maxThreads', 'pause',
-        'click', 'engine', 'account', 'pages'}
+        'click', 'engine', 'account', 'pages', 'titles'}
 CAPTURE_TIMEOUT = 180
-ANNOUNCEMENTS = 5000  # last new threads kept for the API
+ANNOUNCEMENTS = 20000  # last new threads kept for the API
 # Lists sorted by creation: an old thread that gets an answer does not hide the new ones
 NEWEST_FIRST = {'mybb': 'sortby=started&order=desc'}
 REFUSED = re.compile(r'^(challenge|blocked|login)\b|login form')  # the other sections would get the same answer
 CATCH_UP = 5  # pages of a section, at most, to find where the last visit stopped
 BACKLOG = 1000  # threads of a forum kept for the next visits
 TRIES = 3  # visits that try to read a thread that does not answer
+EMPTY = re.compile(r'there are currently no threads in this forum', re.I)
 RETRY = 3600  # seconds, after a forum that did not answer
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
 
@@ -51,7 +55,7 @@ def parse_forum(item):
     if set(item) - KEYS:
         raise ValueError(f'unknown key {", ".join(sorted(set(item) - KEYS))}')
     forum = {'frequency': '6h', 'via': 'lacus', 'direct': False, 'dateFormat': '%m-%d-%Y, %I:%M %p', 'utcOffset': 0,
-             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', 'account': '', 'pages': 1, **item}
+             'maxThreads': 30, 'pause': 20, 'click': '', 'engine': 'mybb', 'account': '', 'pages': 1, 'titles': False, **item}
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{1,40}', str(forum.get('name'))):
         raise ValueError('name: lower case letters, digits and hyphens')
     parts = urllib.parse.urlsplit(str(forum.get('url')))
@@ -72,6 +76,8 @@ def parse_forum(item):
         raise ValueError('via is lacus or browser')
     if not isinstance(forum['direct'], bool) or (forum['direct'] and forum['via'] != 'browser'):
         raise ValueError('direct is true or false, with via: browser')
+    if not isinstance(forum['titles'], bool):
+        raise ValueError('titles is true or false')
     if not isinstance(forum['account'], str) or (forum['account'] and (forum['via'] != 'browser' or forum['direct'])):
         raise ValueError('account: the name of an account, with via: browser and without direct')
     if not isinstance(forum['click'], str) or (forum['click'] and forum['via'] != 'browser'):
@@ -143,6 +149,15 @@ def clean_url(base, href):
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(keep), ''))
 
 
+def read_starter(row, forum):
+    """Who started a thread, and when, from its row in a section."""
+    links = row.find_all('a', href=re.compile(r'(?i)User-|action=profile|^/u/')) if row else []
+    link = next((a for a in links if text_of(a)), None)
+    if not link:
+        return {'author': '', 'started': None}
+    return {'author': text_of(link), 'started': read_date(link.find_parent(['div', 'td']), forum)}
+
+
 def parse_section(page, url, forum):
     """Identifier, name and threads of a section."""
     soup = BeautifulSoup(page, 'lxml')
@@ -154,12 +169,13 @@ def parse_section(page, url, forum):
         if not link or not text_of(link):
             continue
         threads.append({'id': subject['id'][4:], 'title': text_of(link), 'url': clean_url(url, link['href']),
-                        'last': read_date(row.find(class_='lastpost') if row else None, forum)})
+                        'last': read_date(row.find(class_='lastpost') if row else None, forum), **read_starter(row, forum)})
     for link in soup.select('.tl-row a.tl-title[href]'):  # a theme without the identifiers: the address is the only one
         thread = clean_url(url, link['href'])
         threads.append({'id': re.sub(r'\W+', '-', thread.rsplit('/', 1)[-1]).strip('-'), 'title': text_of(link), 'url': thread,
                         'last': read_date(link.find_parent(class_='tl-row').find(class_='lp-date'), forum),
-                        'created': read_date(link.find_parent(class_='tl-row').find(class_='tl-when'), forum)})
+                        'created': read_date(link.find_parent(class_='tl-row').find(class_='tl-when'), forum),
+                        'author': read_starter(link.find_parent(class_='tl-row'), forum)['author']})
     title = text_of(soup.title)
     name = re.split(r'\s+[|]\s+', title)[0]
     return {'id': fid[1] if fid else None, 'name': name, 'threads': threads}
@@ -223,7 +239,8 @@ def parse_breachforums_section(page, url, _):
         # /threads/<words of the title>-<identifier>
         threads.append({'id': link['href'].partition('?')[0].rsplit('-', 1)[-1].rsplit('/', 1)[-1], 'title': text_of(link),
                         'url': clean_url(url, link['href']), 'last': max(dates, default=None),
-                        'created': min(dates, default=None)})
+                        'created': min(dates, default=None),
+                        'author': next((text_of(a) for a in row.select('a[href^="/u/"]') if text_of(a)), '')})
     slug = urllib.parse.urlsplit(url).path.rstrip('/').rsplit('/', 1)[-1]
     return {'id': slug, 'name': text_of(soup.h1) or slug, 'threads': threads}
 
@@ -422,7 +439,7 @@ def list_threads(forum, path, page=1):
     query = '&'.join(filter(None, (NEWEST_FIRST.get(forum['engine']), f'page={page}' if page > 1 else '')))
     html, error = fetch(forum, f'{url}{"&" if "?" in url else "?"}{query}' if query else url)
     section = ENGINES[forum['engine']][0](html, url, forum) if html else None
-    if page > 1 and section and not section['threads']:
+    if section and section['id'] and not section['threads'] and (page > 1 or EMPTY.search(html)):
         return {**section, 'url': url}
     if not section or not section['id'] or not section['threads']:
         log(f'{forum["name"]}: {path}{f", page {page}" if page > 1 else ""}: {error or "no thread, a member page?"}')
@@ -498,9 +515,56 @@ def visit_history(forum, state, room):
     return found, undated
 
 
+def import_title(forum, state, section, thread):
+    """A thread known by its title only: a post that holds it, with the address of the thread."""
+    date = thread.get('created') or thread.get('started') or thread['last'] or int(time.time())
+    post = {'id': f't{thread["id"]}', 'timestamp': date, 'text': thread['title'], 'links': [],
+            'author': thread.get('author', ''), 'author_id': thread.get('author') or '0'}
+    state.announce(forum, section, thread, {**post, 'text': ''})
+    queue(to_feeder(forum, section, thread, [post]))
+    state.read(forum['name'], thread['id'], thread['last'])
+
+
+def visit_titles(forum, state):
+    """The new titles of the first pages of each section. The first visit reads all these pages, the next ones stop
+    at a page without anything new."""
+    found, answered = 0, False
+    for path in forum['sections']:
+        history = f'titles:{path}'
+        complete, seen, page = state.mark(forum['name'], history) >= forum['pages'], set(), 1
+        while True:
+            try:
+                section = list_threads(forum, path, page)
+            except Refused:
+                return found if answered else None
+            pause(forum)
+            if not section:  # read again by the next visit
+                break
+            answered = True
+            threads = {t['id']: t for t in section['threads'] if t['id'] not in seen}
+            seen.update(threads)
+            new = [t for t in threads.values() if state.last(forum['name'], t['id']) is None]
+            for thread in new:
+                import_title(forum, state, section, thread)
+            found += len(new)
+            if not threads or page == forum['pages'] or (complete and not new):
+                if complete and new and page == forum['pages'] > 1 and len(new) == len(threads):
+                    log(f'{forum["name"]}: {path}: only new threads up to page {page}, raise pages or the frequency')
+                state.mark(forum['name'], history, forum['pages'])
+                break
+            page += 1
+            state.mark(forum['name'], history, 0)  # cut here, the next visit reads all the pages again
+    if not answered:
+        return None
+    log(f'{forum["name"]}: {found} new titles')
+    return found
+
+
 def visit(forum, state):
     """One visit of a forum. Returns the number of posts found, or None when it did not answer."""
     declare(forum)
+    if forum['titles']:
+        return visit_titles(forum, state)
     todo, seen, marks, found, undated = [], set(), {}, 0, 0
     for path in forum['sections']:
         try:

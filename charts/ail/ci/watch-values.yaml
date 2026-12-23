@@ -34,6 +34,7 @@ watch:
       - {name: example-forum, url: https://forum.example.org/, sections: [Forum-Databases], frequency: 6h}
       - name: other-forum
         url: https://other.example.org/
+        titles: true
         sections: [Forum-Leaks, Forum-Databases]
         via: browser
         dateFormat: '%d-%m-%y, %I:%M %p'

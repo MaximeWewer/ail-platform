@@ -409,7 +409,7 @@ def test_forums():
     forum = forums.parse_forum(config)
     for change in ({'url': 'https://forum.example.org'}, {'sections': []}, {'sections': ['https://other.org/a']},
                    {'direct': True}, {'click': 'Enter'}, {'account': 'a'},
-                   {'account': 'a', 'via': 'browser', 'direct': True}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 0},
+                   {'account': 'a', 'via': 'browser', 'direct': True}, {'dateFormat': '%d-%m'}, {'utcOffset': 20}, {'pages': 0}, {'titles': 'yes'},
                    {'name': 'A b'}, {'frequency': 'daily'}, {'maxThreads': 0}):
         try:
             forums.parse_forum({**config, **change})
@@ -490,8 +490,37 @@ def test_forums():
         assert forums.visit(history, state) == 1 and asked[-1] == 'Thread-Two', asked[-3:]
         assert forums.visit(history, state) == 1 and asked[-1] == 'Thread-Three', asked[-3:]
         assert forums.visit(history, state) == 0 and asked[-1] == 'Forum-Leaks', 'old page read again'
+        # Only the titles: all the pages at the first visit, then up to a page without a new thread
+        def started(*numbers):
+            return '<title>Leaks</title><input name="fid" value="7">' + ''.join(
+                f"""<table><tr class="inline_row"><td><span id="tid_{n}"><a href="Thread-T{n}">Smoketitle {n}</a></span><div>by
+                <a href="/User-alice">alice</a>, 19-12-26, 04:39 AM</div></td><td><span class="lastpost">20-12-26, 04:39 AM</span></td></tr></table>"""
+                for n in numbers)
+
+        titles = {**forum, 'name': f'{name}-titles', 'sections': ['Forum-Leaks'], 'pages': 3, 'titles': True}
         pages.clear()
+        pages.update({'Forum-Leaks': started(9, 8), 'Forum-Leaks?page=2': started(7, 6), 'Forum-Leaks?page=3': started(5)})
+        asked.clear()
+        assert forums.visit(titles, state) == 5 and asked == ['Forum-Leaks', 'Forum-Leaks?page=2', 'Forum-Leaks?page=3'], asked
+        assert forums.visit(titles, state) == 0 and asked[3:] == ['Forum-Leaks'], asked
+        pages.update({'Forum-Leaks': started(11, 10), 'Forum-Leaks?page=2': started(9, 8)})
+        assert forums.visit(titles, state) == 2 and asked[4:] == ['Forum-Leaks', 'Forum-Leaks?page=2'], asked
+        pages['Forum-Empty'] = '<title>Empty</title><input name="fid" value="8"><td>there are currently no threads in this forum</td>'
+        assert forums.visit({**titles, 'name': f'{name}-empty', 'sections': ['Forum-Empty']}, state) == 0, 'empty section'
+        # A page that did not answer at the first visit: the next one goes to the end
+        late = {**titles, 'name': f'{name}-late'}
+        kept_page = pages.pop('Forum-Leaks?page=2')
+        assert forums.visit(late, state) == 2
+        pages['Forum-Leaks?page=2'] = kept_page
+        assert forums.visit(late, state) == 3
+        pages.clear()
+        assert forums.visit(titles, state) is None
         assert forums.visit(forum, state) is None
+
+    def titled_too():
+        assert Forum(titles['name']).exists_post('t11'), 'title not imported'
+
+    retry(titled_too, 60)
     from lib.objects import ail_objects
     gid = Forum(name).get_post_global_id('1')
     obj = ail_objects.get_obj_from_global_id(gid if gid.startswith('post:') else f'post::{gid}')
@@ -506,7 +535,7 @@ def test_forums():
         <a href="Thread-Some-Title?action=newpost"></a><a class="tl-title" href="Thread-Some-Title">Some title</a>
         <span class="tl-when">19-12-26</span><div class="tl-last"><span class="lp-date">20-12-26</span></div></div>""", 'https://forum.example.org/Forum-Leaks', forum)['threads']
     assert themed == {'id': 'Thread-Some-Title', 'title': 'Some title', 'url': 'https://forum.example.org/Thread-Some-Title',
-                      'last': 1797705000, 'created': 1797618600}, themed
+                      'last': 1797705000, 'created': 1797618600, 'author': ''}, themed
 
     def found():
         for tracker in (uuid, titled):
@@ -521,7 +550,10 @@ def test_forums():
     status, _, body = call('/api/v1/forums/announcements?since=1&limit=500', key)
     mine = [a for a in json.loads(body)['announcements'] if a['forum'] == name]
     assert status == 200 and len(mine) == len({a['thread'] for a in mine}) == 11 and mine[0]['title'] == 'Smokethread one' and mine[0]['author'] == 'bob', mine
-    assert json.loads(call(f'/api/v1/forums/announcements?since={mine[-1]["seen"]}', key)[2])['announcements'] == []
+    assert json.loads(call(f'/api/v1/forums/announcements?since={json.loads(body)["announcements"][-1]["seen"]}', key)[2])['announcements'] == []
+    title = next(a for a in json.loads(body)['announcements'] if a['forum'] == titles['name'] and a['thread'] == '9')
+    assert (title['title'], title['author'], title['text'], title['url'], title['timestamp']) == (
+        'Smoketitle 9', 'alice', '', 'https://forum.example.org/Thread-T9', 1797635340), title
     for query in ('since=x', 'limit=0', 'limit=1000', 'since=nan'):
         assert call(f'/api/v1/forums/announcements?{query}', key)[0] == 400, query
     from lib import forums_viewer
@@ -684,6 +716,10 @@ def test_chats():
         assert 'username' not in queued[0]['meta']['chat'] and queued[0]['meta']['chat']['name'] == 'Private group'
         assert chats.visit({**member, 'name': '-1009'}, state) is None, 'a group that was not joined'
     assert chats.parse_message(history[0])['text'] == 'text1 here\nhttps://leak.example.net/\nd1.zip'
+    forwarded = Fake(**{**vars(history[0]), 'message': '', 'entities': [], 'file': None, 'photo': object(),
+                                         'forward': Fake(chat=Fake(title='Origin', username='origin'))})
+    assert chats.parse_message(forwarded, 'somegroup')['text'] == \
+        f'[photo] https://t.me/somegroup/{forwarded.id}\nForwarded from Origin https://t.me/origin'
     assert chats.visit(member, state) is None, 'without an account'
     message = chats.parse_page(page(7, 7))['messages'][0]
     assert message['text'] == 'smokechat7\nget\nhttps://leak.example.net/7\ndump7.zip', message
@@ -694,6 +730,11 @@ def test_chats():
                                                   '<span class="tgme_widget_message_from_author">Someone</span>'
                                                   '<a class="tgme_widget_message_date">'))['messages']
     assert chats.get_sender(channel, {}, signed)['firstname'] == 'Someone'
+    source = '<div>Forwarded from <a class="tgme_widget_message_forwarded_from_name" href="https://t.me/origin/3">Origin</a></div>'
+    media = f"""<div class="tgme_widget_message" data-post="{name}/9">{source}<a class="tgme_widget_message_photo_wrap"></a>
+        <a class="tgme_widget_message_date"><time datetime="2026-12-20T10:00:00+00:00">10:00</time></a></div>"""
+    assert [m['text'] for m in chats.parse_page(media)['messages']] == [
+        f'[photo] https://t.me/{name}/9\nForwarded from Origin https://t.me/origin/3']
 
     def found():
         objs = [o for o in Tracker.Tracker(uuid).get_objs() if o[0] == 'message']
