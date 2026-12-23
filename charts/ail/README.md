@@ -188,6 +188,7 @@ With `chats.enabled: true` and `sources.telegram.chats: true`, a container reads
 - Without an account, a group or a channel without a preview cannot be read, see [below](#with-a-telegram-account).
 - `maxPages` (10) limits the pages read at each visit: the log says when messages were left out. `pause` (5) is the average number of seconds between two pages.
 - The first visit reads one page only. The text and the names of the files are kept, not the images nor the files.
+- The author of a message is the channel itself, or the name that it signs with. The readers only write in the comments: `comments: [example]` names the channels of the list whose comments are read too, under their last five messages, with the names of their authors. They go into a chat of their own, `example-comments`, fifty comments at most for each message and visit. Most channels do not open them.
 - Results: `kubectl -n ail logs ail-0 -c chats`.
 
 ### With a Telegram account

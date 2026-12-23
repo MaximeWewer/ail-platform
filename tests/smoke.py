@@ -594,7 +594,7 @@ def test_chats():
     channel, = chats.parse_channels(config)
     assert chats.parse_channels({'channels': [name]}) == []
     for change in ({'channels': ['a b']}, {'channels': [name, name.lower()]}, {'frequency': 'x'}, {'maxPages': 0},
-                   {'chats': 'yes'}, {'chats': False}, {'members': ['a b']}, {'members': [name.lower()]}, {'members': [123]}):
+                   {'chats': 'yes'}, {'chats': False}, {'comments': ['other']}, {'members': ['a b']}, {'members': [name.lower()]}, {'members': [123]}):
         try:
             chats.parse_channels({**config, **change})
         except ValueError:
@@ -628,6 +628,35 @@ def test_chats():
             assert [m['meta']['id'] for m in queued] == list(range(11, 23)), 'lost or repeated messages'
             posts[0] = 0
             assert chats.visit(channel, state) is None and state.last('telegram', name.lower()) == '22'
+    # The comments
+    def answers(*numbers):
+        return '<div class="tgme_post_discussion"></div>' + ''.join(
+            f"""<div class="tgme_widget_message" data-post-id="{i}"><div class="tgme_widget_message_author">
+            <a class="tgme_widget_message_author_name" {'href="https://t.me/Some_One"' if i % 2 else ''}>Some One</a></div>
+            <div class="js-reply_tpl"><span class="tgme_widget_message_author_name">quoted</span></div>
+            <div class="js-message_text">comment{i}</div><a class="tgme_widget_message_date">
+            <time datetime="2026-12-20T10:00:00+00:00">10:00</time></a></div>""" for i in numbers)
+
+    talk, = chats.parse_channels({**config, 'comments': [name.lower()]})
+    pages = {21: '', 22: answers(501, 502)}
+    asked.clear()
+    queued.clear()
+    with mock.patch.object(forums, 'queue', queued.append), mock.patch.object(
+            forums, 'fetch', lambda _, url: asked.append(url) or (pages.get(int(url.split('/')[4].split('?')[0]), answers()), '')
+            if 'discussion=1' in url else fetch(_, url)):
+        posts[0] = 22
+        for _ in range(2):
+            assert chats.visit(talk, state) == 0
+        assert [m['meta']['id'] for m in queued] == [501, 502] and len(asked) == 12, 'five messages at each visit'
+        pages[21], pages[22] = answers(499), answers(502, 503)
+        chats.visit(talk, state)
+        assert [m['meta']['id'] for m in queued] == [501, 502, 499, 503], 'lost or repeated comments'
+        senders = [m['meta']['sender'] for m in queued]
+        assert senders[0] == {'id': 'some_one', 'username': 'Some_One', 'firstname': 'Some One'}
+        assert set(senders[1]) == {'id', 'firstname'} and senders[1]['firstname'] == 'Some One'
+        assert queued[0]['meta']['chat'] == {'id': f'{name.lower()}-comments', 'name': 'Smoke channel (comments)', 'info': ''}
+    assert chats.parse_comments('<p>Please open Telegram</p>') is None and chats.parse_comments(answers()) == []
+    forums.queue(queued[0])
     # With an account
     from types import SimpleNamespace as Fake
     member = chats.parse_channels({**config, 'channels': [], 'members': [-1001234567890]})[0]
@@ -672,6 +701,8 @@ def test_chats():
         instance = objs[0][2].split('/')[0]
         assert Chat(name.lower(), instance).get_name() == 'Smoke channel'
         assert UserAccount(name.lower(), instance).get_first_name() == 'Smoke channel'
+        assert Chat(f'{name.lower()}-comments', instance).get_name() == 'Smoke channel (comments)'
+        assert UserAccount('some_one', instance).get_first_name() == 'Some One'
 
     retry(found, 90)
     Tracker.Tracker(uuid).delete()

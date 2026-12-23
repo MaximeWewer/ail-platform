@@ -6,6 +6,9 @@
 `channels` need no account: this is the web preview that Telegram shows to anybody. A page has about twenty messages,
 so the older pages are read too, up to the last message already known. The first visit only reads one page: no old alert.
 
+`comments` are the channels of this list whose readers may answer: the comments of their last messages are public too,
+with the names of their authors. They go into a chat of their own, <channel>-comments.
+
 `members` are read with an account, TELEGRAM_API_ID, TELEGRAM_API_HASH and TELEGRAM_SESSION: public groups, channels
 without a preview, and the private groups that the account already joined. It never joins, writes nor downloads.
 """
@@ -24,16 +27,17 @@ from bs4 import BeautifulSoup
 
 import forums
 
-KEYS = {'channels', 'members', 'frequency', 'chats', 'maxPages', 'pause'}
+KEYS = {'channels', 'comments', 'members', 'frequency', 'chats', 'maxPages', 'pause'}
 PAGE = 20  # messages
+COMMENTED = 5  # last messages of a channel whose comments are read
 HOURS = {'hourly': 1, 'daily': 24, 'weekly': 168, 'monthly': 720}
 
 
 def parse_channels(telegram):
     """The channels of the list, checked. Empty when they are read as pages by the crawler."""
     if not telegram.get('chats', False):
-        if {'maxPages', 'members', 'pause'} & set(telegram):
-            raise ValueError('maxPages, members and pause need chats: true')
+        if {'comments', 'maxPages', 'members', 'pause'} & set(telegram):
+            raise ValueError('comments, maxPages, members and pause need chats: true')
         return []
     if telegram['chats'] is not True:
         raise ValueError('chats is true or false')
@@ -55,8 +59,11 @@ def parse_channels(telegram):
             raise ValueError(f'{name} is neither the name of a group nor its identifier, such as -1001234567890')
     if len({name.lower() for name in channels + members}) != len(channels + members):
         raise ValueError('a channel is listed twice')
+    comments = {str(name).lower() for name in telegram.get('comments') or []}
+    if unknown := comments - {name.lower() for name in channels}:
+        raise ValueError(f'comments: {", ".join(sorted(unknown))} is not in channels')
     hours = int(hours[1]) if hours else HOURS[frequency]
-    return [{'name': name, 'via': via, 'hours': hours, **options}
+    return [{'name': name, 'via': via, 'hours': hours, 'comments': name.lower() in comments, **options}
             for via, names in (('lacus', channels), ('account', members)) for name in names]
 
 
@@ -87,6 +94,24 @@ def parse_page(page):
             'messages': sorted(messages, key=lambda m: m['id'])}
 
 
+def parse_comments(page):
+    """The comments of a message, None when the page is not the one of a discussion."""
+    soup = BeautifulSoup(page, 'lxml')
+    comments = []
+    for element in soup.select('.tgme_widget_message[data-post-id]'):
+        date = element.select_one('.tgme_widget_message_date time[datetime]')
+        body = element.select_one('.js-message_text')
+        author = element.select_one('.tgme_widget_message_author .tgme_widget_message_author_name')
+        if not element['data-post-id'].isdigit() or not date or not body:
+            continue
+        link = re.fullmatch(r'https://t\.me/([A-Za-z]\w{3,31})', author.get('href') or '', re.ASCII) if author else None
+        sender = {'id': link[1].lower(), 'username': link[1], 'firstname': forums.text_of(author)} if link else None
+        comments.append({'id': int(element['data-post-id']), 'files': [], 'author': forums.text_of(author), 'sender': sender,
+                         'text': forums.element_text(body)[0].strip(),
+                         'timestamp': int(datetime.datetime.fromisoformat(date['datetime']).timestamp())})
+    return comments if comments or soup.select_one('.tgme_post_discussion, .js-header') else None
+
+
 def get_sender(channel, page, message):
     """A channel speaks in its own name, unless it signs its messages. Telegram gives no account in both cases."""
     if message.get('sender'):
@@ -102,7 +127,7 @@ def to_feeder(channel, page, message):
     content = message['text'].encode()
     meta = {'id': message['id'], 'type': 'message', 'date': {'timestamp': message['timestamp']},
             'chat': {'id': channel['name'].lower(), 'name': page['title'] or channel['name'], 'info': page['info'],
-                     **({} if channel['name'].startswith('-') else {'username': channel['name']})},
+                     **({} if '-' in channel['name'] else {'username': channel['name']})},
             'sender': get_sender(channel, page, message)}
     if message['files']:
         meta['media'] = {'name': message['files'][0]}
@@ -203,6 +228,28 @@ def visit_group(channel, state):
 
 # # # # VISITS # # # #
 
+def visit_comments(channel, page, state):
+    """The new comments of the last messages. A page that does not answer is read again at the next visit."""
+    name = f'{channel["name"]}-comments'
+    found = failed = 0
+    for message in page['messages'][-COMMENTED:]:
+        forums.pause(channel)
+        html, _ = forums.fetch(channel, f'https://t.me/{channel["name"]}/{message["id"]}?embed=1&discussion=1&comments_limit=50')
+        comments = parse_comments(html) if html else None
+        if comments is None:
+            failed += 1
+            continue
+        key = f'{name.lower()}/{message["id"]}'
+        last = int(state.last('telegram', key) or 0)
+        for comment in comments:
+            if comment['id'] > last and comment['text']:
+                forums.queue(to_feeder({'name': name}, {'title': f'{page["title"] or channel["name"]} (comments)', 'info': ''}, comment))
+                found += 1
+        if comments:
+            state.read('telegram', key, max(last, *(c['id'] for c in comments)))
+    print(f'{name}: {found} new comments' + (f', {failed} messages without an answer' if failed else ''), flush=True)
+
+
 def visit(channel, state):
     """One visit of a channel. Returns the number of new messages, or None when it did not answer."""
     if channel['via'] == 'account':
@@ -233,6 +280,8 @@ def visit(channel, state):
     state.read('telegram', name.lower(), max(last, *messages))
     print(f'{name}: {len(new)} new messages' + (
         ', older ones were not read: raise maxPages or the frequency' if last and not complete else ''), flush=True)
+    if channel['comments']:
+        visit_comments(channel, first, state)
     return len(new)
 
 

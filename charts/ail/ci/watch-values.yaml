@@ -29,7 +29,7 @@ watch:
       sites:
         - https://www.example.org/
         - {url: https://www.example.net/news, frequency: 6h, depth: 1}
-      telegram: {frequency: 6h, channels: [example], members: [examplegroup, -1001234567890], chats: true}
+      telegram: {frequency: 6h, channels: [example], comments: [example], members: [examplegroup, -1001234567890], chats: true}
     forums:
       - {name: example-forum, url: https://forum.example.org/, sections: [Forum-Databases], frequency: 6h}
       - name: other-forum
