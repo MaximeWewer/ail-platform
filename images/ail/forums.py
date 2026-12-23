@@ -36,7 +36,7 @@ KEYS = {'name', 'url', 'sections', 'frequency', 'via', 'direct', 'dateFormat', '
 CAPTURE_TIMEOUT = 180
 ANNOUNCEMENTS = 20000  # last new threads kept for the API
 # Lists sorted by creation: an old thread that gets an answer does not hide the new ones
-NEWEST_FIRST = {'mybb': 'sortby=started&order=desc'}
+NEWEST_FIRST = {'mybb': 'sortby=started&order=desc', 'breachforums': 'sort=new'}
 REFUSED = re.compile(r'^(challenge|blocked|login)\b|login form')  # the other sections would get the same answer
 CATCH_UP = 5  # pages of a section, at most, to find where the last visit stopped
 BACKLOG = 1000  # threads of a forum kept for the next visits

@@ -577,7 +577,7 @@ def test_forums():
           <a href="/threads/some-title-x1y2#post-{identifiers[number - 1]}">#{'<!-- -->' if number == 1 else ''}{number}</a></div><div>smokebody{number}</div></div></article>"""
 
     hidden = '<p>Reply to view</p><p>This thread hides its content until you reply</p>'
-    pages = {'forums/leaks': row('2026-12-20T10:00:01.000Z'),
+    pages = {'forums/leaks?sort=new': row('2026-12-20T10:00:01.000Z'),
              'threads/some-title-x1y2': article(1).replace('smokebody1', hidden)}
     asked = []
 
@@ -587,7 +587,7 @@ def test_forums():
 
     with mock.patch.object(forums, 'from_browser', browser):
         assert forums.visit(other, state) == 1
-        assert asked == [('forums/leaks', False), ('forums/leaks', True), ('threads/some-title-x1y2', True)], asked
+        assert asked == [('forums/leaks?sort=new', False), ('forums/leaks?sort=new', True), ('threads/some-title-x1y2', True)], asked
 
         def imported_too():
             assert Forum(other['name']).exists_post(identifiers[0]), 'post not imported'
@@ -596,7 +596,7 @@ def test_forums():
         gid = Forum(other['name']).get_post_global_id(identifiers[0])
         first_post = ail_objects.get_obj_from_global_id(gid if gid.startswith('post:') else f'post::{gid}')
         assert first_post.get_content().strip() == 'Smoketitle', first_post.get_content()
-        pages['forums/leaks'] = row('2026-12-20T10:00:02.000Z')
+        pages['forums/leaks?sort=new'] = row('2026-12-20T10:00:02.000Z')
         pages['threads/some-title-x1y2'] = article(1) + '<a href="/threads/some-title-x1y2?page=2">2</a>'
         pages['threads/some-title-x1y2?page=2'] = article(2)
         assert forums.visit(other, state) == 1 and asked[-1] == ('threads/some-title-x1y2?page=2', True)
