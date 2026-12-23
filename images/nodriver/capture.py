@@ -282,6 +282,13 @@ async def capture(url, proxy, timeout, profiles=None, click=None, account=None):
                         pass
             if result['status'] == 'ok':
                 member = not account or MEMBER in html
+                if not member and result['clicks']:  # the page that follows a check does not tell who is logged in
+                    await tab.get(url)
+                    await loaded(tab)
+                    await asyncio.sleep(2)
+                    member = MEMBER in await tab.get_content()
+                    if member:
+                        await account.save(tab)  # with the pass that the check gave
                 if not member:
                     await account.login(tab)
                     await loaded(tab)

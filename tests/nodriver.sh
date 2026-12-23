@@ -112,6 +112,9 @@ docker run -d --name "$name-member" --network "$name" --read-only --user 65532:6
 member() { ask "$name-member" "{\"url\": \"$1\", \"account\": \"$2\"${3:-}}"; }
 expect "$(member "$forum/a" good)" '"status": "ok".*for the members'
 expect "$(member "$forum/b" good)" '"status": "ok".*for the members'
+# A check at the door of a member who is still logged in: no other login, and its pass is kept.
+expect "$(member "$forum/door" good)" '"status": "ok", "clicks": 1.*for the members'
+expect "$(member "$forum/door" good)" '"status": "ok", "clicks": 0.*for the members'
 expect "$(member "$forum/a" bad)" '"status": "login"'
 expect "$(member "$forum/a" bad)" '"status": "login"'
 expect "$(docker logs "$name-forum" | tr '\n' ' ')" '^login accepted login refused $'

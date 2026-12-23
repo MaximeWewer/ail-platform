@@ -10,6 +10,10 @@ FORM = """<title>Forum - Login</title><form method=post action=/member.php><inpu
 <input type=checkbox name=remember><input type=hidden name=my_token><button type=button role=checkbox style="width:200px;height:50px"
 onclick="this.form.querySelector('[name=my_token]').value='human'">I am human</button><input type=submit value=Login></form>"""
 
+# A check at the door, for members too. The page that follows does not tell who is logged in.
+DOOR = """<title>Forum | Verify Humanity</title><altcha-widget><input type=checkbox
+onclick="document.cookie='pass=1; path=/; max-age=3600';setTimeout(()=>location='/landing',300)"></altcha-widget>"""
+
 
 class Forum(http.server.BaseHTTPRequestHandler):
     def page(self, body, cookie=None, code=200):
@@ -24,6 +28,10 @@ class Forum(http.server.BaseHTTPRequestHandler):
         cookies = http.cookies.SimpleCookie(self.headers.get('Cookie', ''))
         if self.path.startswith('/member.php'):
             self.page(FORM)
+        elif self.path == '/landing':
+            self.page('<title>Forum</title>Welcome')
+        elif self.path == '/door' and 'pass' not in cookies:
+            self.page(DOOR)
         elif 'sid' in cookies and cookies['sid'].value == 'member':
             self.page('<title>Section</title><a href="/member.php?action=logout">out</a> for the members')
         else:
