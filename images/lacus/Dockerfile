@@ -8,12 +8,12 @@
 #   docker build -f images/lacus/Dockerfile --target web -t lacus-web images
 #   docker build -f images/lacus/Dockerfile --target capture -t lacus-capture images
 
-ARG LACUS_VERSION=v1.28.2
-ARG LACUS_COMMIT=1a37cd3a953fe94602b9871cad37a6018998f13b
+ARG LACUS_VERSION=v1.29.0
+ARG LACUS_COMMIT=6552fda5eb08887e123141cb4b45bc9641390c87
 
 # distroless only ships the Python of Debian: PYTHON_IMAGE also gives the one of
 # the final image.
-ARG PYTHON_IMAGE=python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+ARG PYTHON_IMAGE=python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 FROM ${RUNTIME_IMAGE} AS runtime-base
@@ -33,6 +33,9 @@ RUN git init -q . && \
     git fetch -q --depth 1 origin "${LACUS_COMMIT}" && \
     git checkout -q FETCH_HEAD && \
     rm -rf .git
+
+COPY lacus/build/global_proxy.py /build/
+RUN python /build/global_proxy.py lacus/lacus.py
 
 
 # Locked dependencies, checked against the hashes of poetry.lock

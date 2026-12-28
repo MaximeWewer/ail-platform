@@ -2,7 +2,7 @@
 # Pin a Lacus release. The dependencies come from its own poetry.lock.
 #
 #   ./update.sh            last release
-#   ./update.sh v1.28.2    a given tag
+#   ./update.sh v1.29.0    a given tag
 set -euo pipefail
 cd "$(dirname "$0")"
 
