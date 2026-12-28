@@ -178,6 +178,7 @@ AIL has a **Forums** page, but its public code has no crawler for it. With `foru
 
 - A new thread is read from its first page, then only its last page when it has new posts: a long thread is not complete.
 - To search only the posts, use `objects: [post]` in a tracker.
+- A forum that does not answer is asked again after an hour. One that refuses the visit (challenge, block, login page) is left alone for at least 24 hours.
 - Results: `kubectl -n ail logs ail-0 -c forums`, or *Forums > Crawler status > Logs* in AIL.
 
 ## Chats

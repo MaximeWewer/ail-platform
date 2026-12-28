@@ -517,6 +517,13 @@ def test_forums():
         assert forums.visit(titles, state) is None
         assert forums.visit(forum, state) is None
 
+    # A forum that refuses is left alone for a day, one that does not answer is asked again after an hour
+    for answer, hours in (('challenge', 24), ('blocked by the site', 24), ('timeout', 1), ('', 1)):
+        for refused in ({**titles, 'name': f'{name}-refused'}, {**forum, 'name': f'{name}-refused'}):
+            with mock.patch.object(forums, 'fetch', lambda *_, error=answer: ('', error)):
+                forums.follow('', lambda _, site=refused: [site], forums.visit, state, once=True)
+            assert round((state.next_visit(refused['name']) - time.time()) / 3600) == hours, (answer, refused['titles'])
+
     def titled_too():
         assert Forum(titles['name']).exists_post('t11'), 'title not imported'
 
@@ -601,10 +608,14 @@ def test_forums():
         pages['threads/some-title-x1y2?page=2'] = article(2)
         assert forums.visit(other, state) == 1 and asked[-1] == ('threads/some-title-x1y2?page=2', True)
         assert forums.visit(other, state) == 0
-    # A site that does not let the browser in is left alone until the next visit
+    # A site that does not let the browser in is not asked for its other sections
     refused = mock.Mock(return_value=('', 'challenge'))
     with mock.patch.object(forums, 'from_browser', refused):
-        assert forums.visit({**other, 'sections': ['forums/leaks', 'forums/more'], 'direct': False}, state) is None
+        try:
+            forums.visit({**other, 'sections': ['forums/leaks', 'forums/more'], 'direct': False}, state)
+            raise AssertionError('refusal not reported')
+        except forums.Refused:
+            pass
     assert refused.call_count == 1, refused.call_args_list
     posted, = forums.parse_breachforums_thread(article(2), other)
     assert posted == {'id': identifiers[1], 'timestamp': 1797760802, 'text': 'smokebody2', 'links': [], 'author': 'Bob',

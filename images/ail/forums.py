@@ -43,6 +43,7 @@ BACKLOG = 1000  # threads of a forum kept for the next visits
 TRIES = 3  # visits that try to read a thread that does not answer
 EMPTY = re.compile(r'there are currently no threads in this forum', re.I)
 RETRY = 3600  # seconds, after a forum that did not answer
+REFUSAL = 24 * 3600  # seconds, at least, after a forum that refused: insisting makes it worse
 CHALLENGE = re.compile(r'<title>\s*(Just a moment|Attention Required! \| Cloudflare|DDoS-Guard|Making sure you|Checking your browser)|_cf_chl_opt', re.I)
 
 
@@ -536,7 +537,9 @@ def visit_titles(forum, state):
             try:
                 section = list_threads(forum, path, page)
             except Refused:
-                return found if answered else None
+                if answered:
+                    return found
+                raise
             pause(forum)
             if not section:  # read again by the next visit
                 break
@@ -561,7 +564,7 @@ def visit_titles(forum, state):
 
 
 def visit(forum, state):
-    """One visit of a forum. Returns the number of posts found, or None when it did not answer."""
+    """One visit of a forum. Returns the number of posts found, or None when it did not answer. Raises Refused when it was not let in."""
     declare(forum)
     if forum['titles']:
         return visit_titles(forum, state)
@@ -570,7 +573,9 @@ def visit(forum, state):
         try:
             section = list_new_threads(forum, path, state)
         except Refused:
-            break
+            if marks:
+                break
+            raise
         if not section:
             continue
         marks[path] = section['mark']
@@ -623,12 +628,17 @@ def follow(path, load, visit, state, once=False):
         for site in sites:
             if not once and state.next_visit(site['name']) > time.time():
                 continue
+            delay = site['hours'] * 3600
             try:
-                found = visit(site, state)
+                if visit(site, state) is None:
+                    delay = min(RETRY, delay)
+            except Refused:
+                delay = max(REFUSAL, delay)
+                log(f'{site["name"]}: refused, next try in {delay // 3600} hours')
             except Exception:
                 traceback.print_exc()
-                found = None
-            state.visited(site['name'], min(RETRY, site['hours'] * 3600) if found is None else site['hours'] * 3600)
+                delay = min(RETRY, delay)
+            state.visited(site['name'], delay)
         if once:
             return
         time.sleep(30)
