@@ -18,8 +18,9 @@ git -C "$tmp/ail" checkout -q "$commit"
 
 curl -fsS https://data.iana.org/TLD/tlds-alpha-by-domain.txt -o build/tlds
 
-# Stop here if a patch needs a rework.
-git -C "$tmp/ail" apply --check "$PWD"/patches/*.patch
+# Stop here if a patch needs a rework. One by one: several can change the same file.
+for patch in "$PWD"/patches/*.patch; do git -C "$tmp/ail" apply "$patch"; done
+git -C "$tmp/ail" reset -q --hard
 
 pinned_archive() {
     # A git branch moves and cannot be hashed: use the archive of its commit.

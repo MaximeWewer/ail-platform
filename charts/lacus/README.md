@@ -133,7 +133,7 @@ When Cilium replaces kube-proxy, also set `socketLB.hostNamespaceOnly=true`. Oth
 | tor.resources.limits.memory | string | `"512Mi"` |  |
 | tor.resources.requests.cpu | string | `"100m"` |  |
 | tor.resources.requests.memory | string | `"128Mi"` |  |
-| valkey.image.digest | string | `"sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"` |  |
+| valkey.image.digest | string | `"sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1"` |  |
 | valkey.image.repository | string | `"valkey/valkey"` |  |
 | valkey.image.tag | string | `"8.1-alpine"` |  |
 | valkey.maxmemory | string | `"5gb"` | Beyond it, the oldest results are dropped. Keep it below the memory limit |

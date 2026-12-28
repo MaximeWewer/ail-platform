@@ -254,6 +254,6 @@ Back up the volumes `data-ail-0` and `data-ail-kvrocks-0`, and the Secret. Witho
 
 ## Upgrade
 
-The `init` container applies the AIL updates to the database before the modules start. Take a snapshot of the volumes first: there is no way back.
+The `init` container applies the AIL updates to the database before the modules start. Take a snapshot of the volumes first: there is no way back. Meilisearch upgrades its index by itself when it starts.
 
 {{ template "chart.valuesSection" . }}

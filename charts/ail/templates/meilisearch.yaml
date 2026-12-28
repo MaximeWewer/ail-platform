@@ -40,6 +40,8 @@ spec:
             - {name: MEILI_ENV, value: production}
             - {name: MEILI_NO_ANALYTICS, value: "true"}
             - {name: MEILI_DB_PATH, value: /meili_data/data.ms}
+            # Without it, a new version refuses the data of the one before
+            - {name: MEILI_UPGRADE_DB, value: "true"}
             - {name: MEILI_DUMP_DIR, value: /meili_data/dumps}
             - {name: MEILI_SNAPSHOT_DIR, value: /meili_data/snapshots}
             - {name: MEILI_MAX_INDEXING_MEMORY, value: {{ .Values.meilisearch.maxIndexingMemory | quote }}}

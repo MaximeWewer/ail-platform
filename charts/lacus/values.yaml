@@ -50,7 +50,7 @@ valkey:
   image:
     repository: valkey/valkey
     tag: 8.1-alpine
-    digest: sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    digest: sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
   # -- Beyond it, the oldest results are dropped. Keep it below the memory limit
   maxmemory: 5gb
   resources:

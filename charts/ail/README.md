@@ -254,7 +254,7 @@ Back up the volumes `data-ail-0` and `data-ail-kvrocks-0`, and the Secret. Witho
 
 ## Upgrade
 
-The `init` container applies the AIL updates to the database before the modules start. Take a snapshot of the volumes first: there is no way back.
+The `init` container applies the AIL updates to the database before the modules start. Take a snapshot of the volumes first: there is no way back. Meilisearch upgrades its index by itself when it starts.
 
 ## Values
 
@@ -305,9 +305,9 @@ The `init` container applies the AIL updates to the database before the modules 
 | lacus.namespace | string | `"lacus"` | Namespace of Lacus, opened in the network policy |
 | lacus.url | string | `""` | URL of Lacus, such as http://lacus.lacus.svc.cluster.local:7100. Empty = keep the one set in the interface |
 | meilisearch.enabled | bool | `true` | Full text search |
-| meilisearch.image.digest | string | `"sha256:886ac790377daf1aa13a837c59591bd763c3d4917c22e098fa86d684dfdba9e3"` |  |
+| meilisearch.image.digest | string | `"sha256:b157ba34b1b66bd0a9bfe88a67b50bcd75048a33eea23d5b3a421b42de9fcc64"` |  |
 | meilisearch.image.repository | string | `"getmeili/meilisearch"` |  |
-| meilisearch.image.tag | string | `"v1.60.1"` |  |
+| meilisearch.image.tag | string | `"v1.60.2"` |  |
 | meilisearch.maxIndexingMemory | string | `"4Gb"` | Memory used by the indexing. Without it, Meilisearch takes two thirds of the node |
 | meilisearch.maxIndexingThreads | int | `4` |  |
 | meilisearch.persistence.size | string | `"100Gi"` |  |
@@ -317,9 +317,9 @@ The `init` container applies the AIL updates to the database before the modules 
 | meilisearch.resources.requests.memory | string | `"1Gi"` |  |
 | mispModules.allowedDomains | list | `[]` | Internet names that the modules may reach over HTTPS. Needs Cilium |
 | mispModules.enabled | bool | `false` |  |
-| mispModules.image.digest | string | `"sha256:aea29446f185c49c76a96a3537628864ebd68e5671c3b835b20e71d7e49b9985"` |  |
+| mispModules.image.digest | string | `"sha256:4e10ba9b95ff3a9b3ae148ab76be45b375a1b30ef56fe3e0add03e07253cc86d"` |  |
 | mispModules.image.repository | string | `"ghcr.io/misp/misp-docker/misp-modules"` |  |
-| mispModules.image.tag | string | `"v3.1.7"` |  |
+| mispModules.image.tag | string | `"v3.1.10"` |  |
 | mispModules.modules | list | `["dns","extract_url_components","hashlookup","ipasn","onion_lookup","pgp_keyserver","rdap","reversedns","vulnerability_lookup"]` | Modules offered to the analysts, the others are turned off. These ones need no account |
 | mispModules.resources.limits.memory | string | `"2Gi"` |  |
 | mispModules.resources.requests.cpu | string | `"50m"` |  |
@@ -340,7 +340,7 @@ The `init` container applies the AIL updates to the database before the modules 
 | serviceAccount.create | bool | `true` |  |
 | serviceAccount.name | string | `""` |  |
 | tolerations | list | `[]` |  |
-| valkey.image.digest | string | `"sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"` |  |
+| valkey.image.digest | string | `"sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1"` |  |
 | valkey.image.repository | string | `"valkey/valkey"` |  |
 | valkey.image.tag | string | `"8.1-alpine"` |  |
 | valkey.resources.limits.memory | string | `"4Gi"` |  |
